@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.8.0
+Stable tag: 1.8.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,9 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode.
 
 == Changelog ==
+
+= 1.8.1 =
+* New: the orders screen shows when each order was placed, in small grey text under the shipping address in the Order / Customer column. The date and time use your store's own WordPress formats (Settings → General → Date Format and Time Format), so it reads the way the rest of your store does.
 
 = 1.8.0 =
 * New: an option to enter a one-off box by hand. The Box dropdown on the orders screen now ends with "Manual...", which reveals Length, Width and Height fields for that order only; the shipment is rated and labelled on those dimensions, and nothing is added to Box Settings. Leave a dimension blank and Get Rates and Buy Label say so instead of quoting an incomplete parcel.

@@ -425,6 +425,19 @@
     font-size: 12px;
     line-height: 1.45;
 }
+/*
+ * When the order was placed. Quieter than the address above it (#787c82 against #50575e) and one
+ * size down, because it is context for the shipping decision, not part of it. The text is the
+ * store's own date and time format (Settings > General), so it is left to wrap rather than held
+ * on one line: a store on WordPress's default "F j, Y" spells the month out, and a fixed-layout
+ * cell clips what it cannot fit rather than widening for it.
+ */
+.shipping-desk-placed {
+    margin-top: 4px;
+    color: #787c82;
+    font-size: 11px;
+    line-height: 1.45;
+}
 .shipping-desk-order-total { margin-bottom: 6px; }
 .shipping-desk-shipping-paid {
     color: #50575e;

@@ -302,6 +302,10 @@ class Shipping_Desk_Orders_Screen {
                             <?php endif; ?>
                             <?php echo esc_html( $order->get_shipping_city() ); ?>, <?php echo esc_html( $order->get_shipping_state() ); ?> <?php echo esc_html( $order->get_shipping_postcode() ); ?>
                         </div>
+                        <?php // When the order was placed. wc_format_datetime() with no format renders the date only, so the store's date and time formats (Settings > General) are named explicitly to show both. ?>
+                        <div class="shipping-desk-placed">
+                            <?php echo esc_html( wc_format_datetime( $order->get_date_created(), wc_date_format() . ' ' . wc_time_format() ) ); ?>
+                        </div>
                     </td>
                     <td class="shipping-desk-order-totals">
                         <div class="shipping-desk-order-total"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), [ 'currency' => $currency ] ) ); ?></strong></div>
