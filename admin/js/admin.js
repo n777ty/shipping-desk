@@ -628,7 +628,8 @@
         var $btn = $(this);
         var $wrap = $btn.closest('.shipping-desk-provider-switch');
 
-        if ($btn.hasClass('is-active') || $wrap.hasClass('is-busy')) {
+        // A provider with no usable key is rendered disabled: no click reaches it.
+        if ($btn.prop('disabled') || $btn.hasClass('is-active') || $wrap.hasClass('is-busy')) {
             return;
         }
 
@@ -672,7 +673,8 @@
         }
         var $chip = $(this);
         var $wrap = $chip.closest('.shipping-desk-provider-switch');
-        if ($wrap.hasClass('is-busy')) {
+        // A chip pinned to one mode is a disabled button: no click reaches it.
+        if ($chip.prop('disabled') || $wrap.hasClass('is-busy')) {
             return;
         }
 

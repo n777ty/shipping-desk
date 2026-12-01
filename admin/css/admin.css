@@ -101,6 +101,16 @@
 	cursor: default;
 }
 
+/*
+ * A provider with no usable key is disabled, not hidden: the operator can see the
+ * choice exists and that the fix is a key under Settings, which the tooltip carries.
+ * Dimmed rather than shaded, so it reads as "not a choice" beside the active segment.
+ */
+.shipping-desk-wrap .shipping-desk-provider-btn:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
 .shipping-desk-wrap .shipping-desk-mode-chip {
 	margin-left: 3px;
 	padding: 3px 7px;

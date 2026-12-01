@@ -525,8 +525,8 @@ class Shipping_Desk_Plugin {
         if ( strpos( (string) $hook, 'shipping-desk' ) === false ) {
             return;
         }
-        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.8.1' );
-        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.8.1', true );
+        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.8.2' );
+        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.8.2', true );
         wp_localize_script( 'shipping-desk-admin', 'ShippingDesk', [
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'bulkNonce'   => wp_create_nonce( 'shipping_desk_bulk_buy' ),
@@ -599,11 +599,8 @@ class Shipping_Desk_Plugin {
      */
     public function shippo_api_key( $mode = null ) {
         $mode = null === $mode ? $this->shippo_mode() : ( 'live' === $mode ? 'live' : 'test' );
-        $key  = 'live' === $mode
-            ? get_option( 'shipping_desk_shippo_live_api_key', '' )
-            : get_option( 'shipping_desk_shippo_test_api_key', '' );
 
-        return trim( (string) $key );
+        return $this->provider_key( 'shippo', $mode );
     }
 
     /**
@@ -620,18 +617,16 @@ class Shipping_Desk_Plugin {
      *
      * The same key buys labels and verifies addresses. No cross-slot fallback: a
      * mode with no key is a configuration error the operator should see, not
-     * something to paper over by quietly spending the other key's money.
+     * something to paper over by quietly spending the other key's money. The header
+     * switch pins the mode onto a slot that holds a key rather than falling back here.
      *
      * @param string|null $mode Mode to read; null uses the active mode.
      * @return string Empty when the key is not set.
      */
     public function easypost_api_key( $mode = null ) {
         $mode = null === $mode ? $this->easypost_mode() : ( 'live' === $mode ? 'live' : 'test' );
-        $key  = 'live' === $mode
-            ? get_option( 'shipping_desk_easypost_live_api_key', '' )
-            : get_option( 'shipping_desk_easypost_test_api_key', '' );
 
-        return trim( (string) $key );
+        return $this->provider_key( 'easypost', $mode );
     }
 
     /**
@@ -649,6 +644,101 @@ class Shipping_Desk_Plugin {
         }
 
         return '';
+    }
+
+    /**
+     * One provider's stored key for one mode, exactly as saved.
+     *
+     * The raw slot read, with no mode resolution: it is what lets the switch work out
+     * the mode a provider can actually run in from whichever slots are filled.
+     *
+     * @param string $provider 'shippo' or 'easypost'.
+     * @param string $mode     'test' or 'live'.
+     * @return string Trimmed key, or '' when the slot is empty.
+     */
+    protected function provider_key( $provider, $mode ) {
+        $mode = 'live' === $mode ? 'live' : 'test';
+
+        if ( 'shippo' === $provider ) {
+            $key = 'live' === $mode
+                ? get_option( 'shipping_desk_shippo_live_api_key', '' )
+                : get_option( 'shipping_desk_shippo_test_api_key', '' );
+        } elseif ( 'easypost' === $provider ) {
+            $key = 'live' === $mode
+                ? get_option( 'shipping_desk_easypost_live_api_key', '' )
+                : get_option( 'shipping_desk_easypost_test_api_key', '' );
+        } else {
+            return '';
+        }
+
+        return trim( (string) $key );
+    }
+
+    /**
+     * Every key mode a provider can run in right now.
+     *
+     * Veeqo has one account and no modes, so it answers with an empty list. Shippo and
+     * EasyPost answer with each mode whose slot holds a key: none (not configured yet),
+     * one (a mode that is not a choice) or both (a free choice). The header switch reads
+     * this to disable a provider with no key and to pin the mode chip when only one of
+     * the two keys is set.
+     *
+     * @param string $provider Provider slug.
+     * @return string[] Zero, one or two of 'test', 'live'.
+     */
+    public function provider_modes( $provider ) {
+        if ( ! in_array( $provider, [ 'shippo', 'easypost' ], true ) ) {
+            return [];
+        }
+
+        $modes = [];
+        foreach ( [ 'test', 'live' ] as $mode ) {
+            if ( '' !== $this->provider_key( $provider, $mode ) ) {
+                $modes[] = $mode;
+            }
+        }
+
+        return $modes;
+    }
+
+    /**
+     * The single mode a provider can run in, or '' when it has a free choice (or none).
+     *
+     * @param string $provider Provider slug.
+     * @return string 'test', 'live' or ''.
+     */
+    public function provider_forced_mode( $provider ) {
+        $modes = $this->provider_modes( $provider );
+
+        return 1 === count( $modes ) ? $modes[0] : '';
+    }
+
+    /**
+     * Whether a provider holds a key it could be selected with.
+     *
+     * Veeqo has a single key; Shippo and EasyPost need a key in at least one of their
+     * two slots. A provider with no key is not a choice on the header switch, so this is
+     * what disables its button.
+     *
+     * @param string $provider Provider slug.
+     * @return bool
+     */
+    public function provider_selectable( $provider ) {
+        if ( 'veeqo' === $provider ) {
+            return '' !== trim( (string) get_option( 'shipping_desk_veeqo_api_key', '' ) );
+        }
+
+        return [] !== $this->provider_modes( $provider );
+    }
+
+    /**
+     * The provider's name as the operator reads it.
+     *
+     * @param string $provider Provider slug.
+     * @return string
+     */
+    protected function provider_label( $provider ) {
+        return 'easypost' === $provider ? 'EasyPost' : ( 'shippo' === $provider ? 'Shippo' : 'Veeqo' );
     }
 
     /**
@@ -769,6 +859,14 @@ class Shipping_Desk_Plugin {
             wp_send_json_error( [ 'message' => $problem ], 409 );
         }
 
+        // Only one key is set for this provider? Then its mode is not a choice: land on
+        // the slot that holds the key, so the switch never points the next rate or
+        // purchase request at an empty one.
+        $forced = $this->provider_forced_mode( $target );
+        if ( '' !== $forced ) {
+            update_option( 'shipping_desk_' . $target . '_mode', $forced );
+        }
+
         update_option( 'shipping_desk_provider', $target );
         $this->quote_store()->clear_cached_quotes();
 
@@ -824,29 +922,53 @@ class Shipping_Desk_Plugin {
      * @return string Translated message, or ''.
      */
     protected function provider_key_problem( $provider ) {
-        if ( 'shippo' === $provider ) {
-            if ( '' !== trim( (string) $this->shippo_api_key() ) ) {
-                return '';
-            }
-            return 'live' === $this->shippo_mode()
-                ? __( 'Shippo is set to Production but has no Production API key. Add one under Settings → Label Provider first.', 'shipping-desk' )
-                : __( 'Shippo has no Test API key. Add one under Settings → Label Provider first.', 'shipping-desk' );
+        // A provider is usable when it holds a key in any slot: a switch to it pins the
+        // mode to the slot that has one, so "no key in the stored mode" is not a reason
+        // to refuse. Only a provider with no key at all is refused.
+        if ( $this->provider_selectable( $provider ) ) {
+            return '';
         }
 
-        if ( 'easypost' === $provider ) {
-            if ( '' !== trim( (string) $this->easypost_api_key() ) ) {
-                return '';
-            }
-            return 'live' === $this->easypost_mode()
-                ? __( 'EasyPost is set to Production but has no Production API key. Add one under Settings → Label Provider first.', 'shipping-desk' )
-                : __( 'EasyPost has no Test API key. Add one under Settings → Label Provider first.', 'shipping-desk' );
-        }
-
-        if ( '' === trim( (string) get_option( 'shipping_desk_veeqo_api_key', '' ) ) ) {
+        if ( 'veeqo' === $provider ) {
             return __( 'Veeqo has no API key. Add one under Settings → Label Provider first.', 'shipping-desk' );
         }
 
-        return '';
+        return sprintf(
+            /* translators: %s: provider name, e.g. EasyPost */
+            __( '%s has no API key. Add one under Settings → Label Provider first.', 'shipping-desk' ),
+            $this->provider_label( $provider )
+        );
+    }
+
+    /**
+     * Why the mode chip is not a control: one key is set, or none.
+     *
+     * @param string $provider Provider slug.
+     * @param string $mode     The mode the provider runs in.
+     * @return string Translated sentence.
+     */
+    protected function pinned_mode_title( $provider, $mode ) {
+        $name = $this->provider_label( $provider );
+
+        if ( [] === $this->provider_modes( $provider ) ) {
+            return sprintf(
+                /* translators: %s: provider name, e.g. Shippo */
+                __( '%s has no API key yet, so there is no mode to choose. Add one under Settings → Label Provider.', 'shipping-desk' ),
+                $name
+            );
+        }
+
+        return 'live' === $mode
+            ? sprintf(
+                /* translators: %s: provider name, e.g. EasyPost */
+                __( 'Only the Production API key is set for %s, so it always runs in Production. Add a Test key under Settings to switch.', 'shipping-desk' ),
+                $name
+            )
+            : sprintf(
+                /* translators: %s: provider name, e.g. EasyPost */
+                __( 'Only the Test API key is set for %s, so it always runs in Test. Add a Production key under Settings to switch.', 'shipping-desk' ),
+                $name
+            );
     }
 
     /**
@@ -855,6 +977,11 @@ class Shipping_Desk_Plugin {
      * Small on purpose — it answers "who am I buying from" at a glance and allows
      * the switch without a trip to Settings. The test/live chip sits next to Shippo
      * because that is the part that decides whether money is spent.
+     *
+     * Smarter than a plain three-way switch: a provider with no usable key is rendered
+     * disabled, so there is no way to pick one that cannot quote, and the mode chip is
+     * disabled while only one of a provider's two keys is set - the mode is then not a
+     * choice, only the mode that key names.
      */
     public function render_provider_switch() {
         $provider = $this->provider();
@@ -864,34 +991,47 @@ class Shipping_Desk_Plugin {
              role="group"
              aria-label="<?php esc_attr_e( 'Label provider', 'shipping-desk' ); ?>"
              data-nonce="<?php echo esc_attr( wp_create_nonce( 'shipping_desk_provider_switch' ) ); ?>">
-            <?php foreach ( [ 'veeqo' => 'Veeqo', 'shippo' => 'Shippo', 'easypost' => 'EasyPost' ] as $slug => $label ) : ?>
+            <?php
+            foreach ( [ 'veeqo' => 'Veeqo', 'shippo' => 'Shippo', 'easypost' => 'EasyPost' ] as $slug => $label ) :
+                // A provider with no key cannot quote, so it is not a choice: the button
+                // is rendered disabled rather than left to fail after the switch. The
+                // reason is the same sentence the server would answer with.
+                $selectable = $this->provider_selectable( $slug );
+                $reason     = $selectable ? '' : $this->provider_key_problem( $slug );
+                ?>
                 <button type="button"
                         class="shipping-desk-provider-btn<?php echo $provider === $slug ? ' is-active' : ''; ?>"
                         data-provider="<?php echo esc_attr( $slug ); ?>"
+                        <?php disabled( ! $selectable ); ?>
+                        <?php if ( '' !== $reason ) : ?>title="<?php echo esc_attr( $reason ); ?>"<?php endif; ?>
                         aria-pressed="<?php echo $provider === $slug ? 'true' : 'false'; ?>"><?php echo esc_html( $label ); ?></button>
             <?php endforeach; ?>
             <?php if ( '' !== $mode ) : ?>
                 <?php
                 $is_live = 'live' === $mode;
-                // The chip is the control, not just an indicator: it shows the mode and
-                // clicking it flips the mode. The browser confirms before production,
-                // because that is the direction where labels start costing money.
-                $chip_title = $is_live
-                    ? __( 'Production: labels are bought with real money. Click to switch to Test.', 'shipping-desk' )
-                    : __( 'Test: labels cost nothing. Click to switch to Production.', 'shipping-desk' );
+                // A mode is a choice only while both key slots are filled. With one key
+                // (or none) the chip is not a control: it shows the mode the provider
+                // will actually run in and is disabled, so no click can ask for a mode
+                // whose key does not exist.
+                $pinned     = count( $this->provider_modes( $provider ) ) < 2;
+                $chip_title = $pinned
+                    ? $this->pinned_mode_title( $provider, $mode )
+                    : ( $is_live
+                        ? __( 'Production: labels are bought with real money. Click to switch to Test.', 'shipping-desk' )
+                        : __( 'Test: labels cost nothing. Click to switch to Production.', 'shipping-desk' ) );
+                $chip_label = $pinned
+                    ? $chip_title
+                    : sprintf(
+                        /* translators: %s: the mode a click would switch to, e.g. Production */
+                        __( 'Switch to %s', 'shipping-desk' ),
+                        $is_live ? __( 'Test', 'shipping-desk' ) : __( 'Production', 'shipping-desk' )
+                    );
                 ?>
                 <button type="button"
                         class="shipping-desk-mode-chip <?php echo $is_live ? 'is-live' : 'is-test'; ?>"
                         title="<?php echo esc_attr( $chip_title ); ?>"
-                        aria-label="<?php
-                        echo esc_attr(
-                            sprintf(
-                                /* translators: %s: the mode a click would switch to, e.g. Production */
-                                __( 'Switch to %s', 'shipping-desk' ),
-                                $is_live ? __( 'Test', 'shipping-desk' ) : __( 'Production', 'shipping-desk' )
-                            )
-                        );
-                        ?>"><?php echo esc_html( $is_live ? __( 'live', 'shipping-desk' ) : __( 'test', 'shipping-desk' ) ); ?></button>
+                        aria-label="<?php echo esc_attr( $chip_label ); ?>"
+                        <?php disabled( $pinned ); ?>><?php echo esc_html( $is_live ? __( 'live', 'shipping-desk' ) : __( 'test', 'shipping-desk' ) ); ?></button>
             <?php endif; ?>
         </div>
         <?php

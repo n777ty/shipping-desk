@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.8.1
+Stable tag: 1.8.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,11 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode.
 
 == Changelog ==
+
+= 1.8.2 =
+* New: the provider selector in the header now reads your API keys. A provider with no key cannot be selected - its button is disabled, with the reason on hover - so you can no longer switch to a provider that cannot quote.
+* New: when only one of Shippo's or EasyPost's two keys is set (only a Test key, or only a Production key), that provider runs in the mode the key belongs to and the Test/Production chip is pinned and disabled. Switching to Shippo or EasyPost with a single key now lands on that key's mode instead of refusing. With both keys set the chip works exactly as before.
+* Fixed: a stored Test/Production mode whose key is no longer set - for example after the test key was removed - is moved to the mode that still has a key on the next admin page load, so rate and label requests never run against an empty key slot.
 
 = 1.8.1 =
 * New: the orders screen shows when each order was placed, in small grey text under the shipping address in the Order / Customer column. The date and time use your store's own WordPress formats (Settings → General → Date Format and Time Format), so it reads the way the rest of your store does.

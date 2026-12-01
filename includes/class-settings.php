@@ -48,6 +48,9 @@ class Shipping_Desk_Settings {
         add_action( 'admin_init', [ $this, 'maybe_default_legacy_provider' ], 3 );
         // Keys are read only on the plugin's own screens, so they must not be autoloaded site-wide.
         add_action( 'admin_init', [ $this, 'maybe_fix_secret_option_autoload' ], 4 );
+        // Last, and after the migrations: a provider whose stored mode has no key is
+        // moved onto the mode that does, so nothing buys with an empty key slot.
+        add_action( 'admin_init', [ $this, 'maybe_normalize_provider_mode' ], 5 );
         add_action( 'added_option', [ $this, 'hold_secret_option_autoload' ] );
         add_action( 'updated_option', [ $this, 'hold_secret_option_autoload' ] );
     }
@@ -334,6 +337,37 @@ class Shipping_Desk_Settings {
 
         if ( ! empty( $shipped ) ) {
             update_option( 'shipping_desk_provider', 'veeqo' );
+        }
+    }
+
+    /**
+     * Keep each provider's stored mode on a slot that actually holds a key.
+     *
+     * Shippo and EasyPost each keep two keys, one per mode. When only one is set - the
+     * usual state after pasting a test key, or after clearing the other - the mode is
+     * not a choice: it is whichever slot holds the key. Leaving the stored mode on the
+     * empty slot would hand every rate and purchase request a blank key, so the usable
+     * mode is written back. Idempotent: it writes only when the two disagree.
+     *
+     * This is also what makes the header switch smart: choosing Shippo or EasyPost with
+     * one key lands on the mode that key names, whether the operator changed it or not.
+     *
+     * @return void
+     */
+    public function maybe_normalize_provider_mode() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            return;
+        }
+
+        foreach ( [ 'shippo', 'easypost' ] as $provider ) {
+            $modes = $this->plugin->provider_modes( $provider );
+
+            // A free choice (both keys) or no key at all is left exactly as saved.
+            if ( 1 !== count( $modes ) || $modes[0] === $this->plugin->provider_mode( $provider ) ) {
+                continue;
+            }
+
+            update_option( 'shipping_desk_' . $provider . '_mode', $modes[0] );
         }
     }
 
