@@ -14,6 +14,20 @@ class Shipping_Desk_Plugin {
      */
     const BULK_CHUNK_SIZE = 10;
 
+    /**
+     * Transient that remembers an EasyPost switch made for one shipment.
+     *
+     * Set only by the row's "Use EasyPost" button (which posts `intent=row`), and cleared by
+     * the two exits: switching the provider again, or dismissing the notice. Deliberately
+     * without an expiry - a switch made for one air shipment stays a switch made for one air
+     * shipment until somebody says otherwise, and a clock would either nag a store that runs
+     * EasyPost on purpose or give up on one that forgot.
+     *
+     * Store-wide, because the setting it describes is store-wide: if one operator leaves
+     * EasyPost on, the next operator is the one who pays for it.
+     */
+    const EP_REMINDER_TRANSIENT = 'shipping_desk_ep_reminder';
+
     /** @var string */
     protected $file;
 
@@ -69,7 +83,7 @@ class Shipping_Desk_Plugin {
         add_filter( 'plugin_action_links_' . plugin_basename( $this->file ), [ $this, 'filter_action_links' ] );
 
         // AJAX
-        foreach ( [ 'shipping_desk_get_rates', 'shipping_desk_printnode_refresh_printers', 'shipping_desk_printnode_status', 'shipping_desk_switch_provider', 'shipping_desk_dismiss_whats_new' ] as $action ) {
+        foreach ( [ 'shipping_desk_get_rates', 'shipping_desk_printnode_refresh_printers', 'shipping_desk_printnode_status', 'shipping_desk_switch_provider', 'shipping_desk_dismiss_whats_new', 'shipping_desk_dismiss_easypost_reminder' ] as $action ) {
             add_action( 'wp_ajax_' . $action, [ $this, $action ] );
         }
     }
@@ -234,6 +248,34 @@ class Shipping_Desk_Plugin {
             </div>
         </div>
         <?php
+    }
+
+    /**
+     * Is EasyPost on because of a switch made for one shipment?
+     *
+     * @return bool
+     */
+    public function has_easypost_reminder() {
+        return (bool) get_transient( self::EP_REMINDER_TRANSIENT );
+    }
+
+    /**
+     * AJAX: drop the reminder without changing the provider.
+     *
+     * The other exit from the notice, for "I am staying on EasyPost". It only clears the
+     * flag: switching back is a provider change, and that is the header switch's job.
+     *
+     * @return void
+     */
+    public function shipping_desk_dismiss_easypost_reminder() {
+        $this->require_cap();
+        if ( ! check_ajax_referer( 'shipping_desk_ep_reminder', 'nonce', false ) ) {
+            wp_send_json_error( [ 'message' => __( 'Invalid nonce.', 'shipping-desk' ) ], 400 );
+        }
+
+        delete_transient( self::EP_REMINDER_TRANSIENT );
+
+        wp_send_json_success( [ 'dismissed' => true ] );
     }
 
     /**
@@ -525,8 +567,8 @@ class Shipping_Desk_Plugin {
         if ( strpos( (string) $hook, 'shipping-desk' ) === false ) {
             return;
         }
-        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.8.2' );
-        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.8.2', true );
+        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.8.3' );
+        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.8.3', true );
         wp_localize_script( 'shipping-desk-admin', 'ShippingDesk', [
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'bulkNonce'   => wp_create_nonce( 'shipping_desk_bulk_buy' ),
@@ -869,6 +911,22 @@ class Shipping_Desk_Plugin {
 
         update_option( 'shipping_desk_provider', $target );
         $this->quote_store()->clear_cached_quotes();
+
+        /*
+         * Remember *how* EasyPost was chosen, not just that it was.
+         *
+         * `intent=row` comes from the row's "Use EasyPost" button: that switch is made for one
+         * UPS air shipment and is meant to be undone, so it leaves a notice behind. A switch
+         * from the header carries no intent - the operator chose it, and a banner telling them
+         * so would be noise within a week and invisible when it finally mattered. Either way
+         * the flag is dropped, so the notice cannot outlive the switch that raised it.
+         */
+        $intent = isset( $_POST['intent'] ) ? sanitize_key( wp_unslash( $_POST['intent'] ) ) : '';
+        if ( 'easypost' === $target && 'row' === $intent ) {
+            set_transient( self::EP_REMINDER_TRANSIENT, 1, 0 );
+        } else {
+            delete_transient( self::EP_REMINDER_TRANSIENT );
+        }
 
         wp_send_json_success( [
             'provider' => $target,

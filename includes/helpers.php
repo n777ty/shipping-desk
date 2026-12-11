@@ -18,6 +18,41 @@ class Shipping_Desk_Helpers {
     }
 
     /**
+     * Does this shipping method or service name name a UPS air service?
+     *
+     * UPS air is the one family where EasyPost is never the more expensive of the two: over
+     * 195 live comparisons it won 112, tied 83 and lost none (docs/cross-shop.md). The order
+     * screen uses this to flag a row, so the operator can quote that shipment on EasyPost
+     * without having to remember which services it wins.
+     *
+     * It is advice only. Nothing about the quote, the purchase or the stored rates depends
+     * on this answer — the label provider is still whatever the setting says.
+     *
+     * Matched on the normalised name, so "UPS 2nd Day Air®" and "ups 2nd day air" agree.
+     * Ground and Ground Saver are deliberately absent: Shippo wins or ties those, and on the
+     * 100-order audit EasyPost never beat it on either.
+     *
+     * @param string $name Shipping method label or rate service name.
+     * @return bool
+     */
+    public static function is_ups_air_service( $name ) {
+        $key = self::normalize_service_name( $name );
+
+        // "USPS Ground Advantage" contains "ups"; no UPS service contains "usps".
+        if ( '' === $key || false === strpos( $key, 'ups' ) || false !== strpos( $key, 'usps' ) ) {
+            return false;
+        }
+
+        foreach ( [ '2nd day air', '3 day select', 'next day air' ] as $needle ) {
+            if ( false !== strpos( $key, $needle ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Spacing between provider writes in a bulk run, in microseconds.
      *
      * Shippo's documented limits are per minute and differ ten-fold between keys:

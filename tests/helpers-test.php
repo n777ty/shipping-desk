@@ -66,6 +66,26 @@ helper_same( 'usps priority', Shipping_Desk_Helpers::normalize_service_name( 'US
 helper_same( 'ups ground', Shipping_Desk_Helpers::normalize_service_name( 'UPS Ground' ), 'lowercases and keeps UPS Ground' );
 helper_same( 'priority mail', Shipping_Desk_Helpers::normalize_service_name( 'Priority  Mail!' ), 'collapses punctuation and spacing' );
 
+/*
+ * Which services the order screen flags for EasyPost. The money is small and the failure is
+ * forgetting, so the rule has to be narrow: UPS air only. Ground and Ground Saver are Shippo's
+ * on every comparison measured, and USPS must never be caught by the "ups" inside "usps".
+ */
+helper_section( 'is_ups_air_service' );
+
+helper_same( true, Shipping_Desk_Helpers::is_ups_air_service( 'UPS 2nd Day Air' ), 'flags UPS 2nd Day Air' );
+helper_same( true, Shipping_Desk_Helpers::is_ups_air_service( 'UPS 2nd Day Air A.M.®' ), 'flags a 2nd Day Air variant, trademark and all' );
+helper_same( true, Shipping_Desk_Helpers::is_ups_air_service( 'UPS 3 Day Select' ), 'flags UPS 3 Day Select' );
+helper_same( true, Shipping_Desk_Helpers::is_ups_air_service( 'ups next day air early a.m.' ), 'flags Next Day Air Early from a lowercase method' );
+helper_same( true, Shipping_Desk_Helpers::is_ups_air_service( 'UPS Next Day Air Saver' ), 'flags Next Day Air Saver' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'UPS Ground' ), 'leaves UPS Ground alone - Shippo wins or ties it' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'UPS Ground Saver' ), 'leaves Ground Saver alone too' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'USPS Ground Advantage' ), 'does not mistake USPS for UPS' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'USPS Ground Advantage (Free)' ), 'nor a free-shipping USPS method' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'USPS Priority Mail' ), 'nor USPS Priority' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( 'FedEx 2Day' ), 'FedEx is out of scope' );
+helper_same( false, Shipping_Desk_Helpers::is_ups_air_service( '' ), 'empty stays false' );
+
 /* Provider pacing: the mode is read from the key, not passed beside it. */
 helper_section( 'bulk_spacing_us' );
 

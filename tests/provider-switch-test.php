@@ -152,6 +152,31 @@ echo "\n[the disabled provider reads as pinned, not broken]\n";
 ps_check( false !== strpos( $css, '.shipping-desk-wrap .shipping-desk-provider-btn:disabled' ), 'a disabled provider segment has its own rule' );
 ps_check( (bool) preg_match( '/\.shipping-desk-provider-btn:disabled\s*\{[^}]*opacity/', $css ), 'and is dimmed rather than hidden' );
 
+echo "\n[the row's one-click switch is the same switch]\n";
+// docs/cross-shop.md: a UPS air row offers "Use EasyPost". It must not be a second, private way
+// to change the provider - it posts the header's action with the header's nonce, and it reloads
+// for the same reasons, so the banner, the chip, data-provider and the cleared quotes all come
+// from the server rather than being patched in the browser.
+ps_check( false !== strpos( $js, "'.shipping-desk-use-easypost'" ), 'the row button has a handler' );
+ps_check( false !== strpos( $js, "provider: 'easypost'" ), 'it posts the same switch action, naming EasyPost' );
+ps_check( false !== strpos( $js, "nonce: nonce" ) && false !== strpos( $js, "data-nonce" ), 'with the nonce the header switch uses, not one of its own' );
+ps_check( substr_count( $js, 'window.location.reload();' ) >= 3, 'and it reloads like the other two switches, rather than patching the table' );
+ps_check( false !== strpos( $js, 'shippingDeskPendingQuote' ), 'the row state is carried across the reload' );
+ps_check( false !== strpos( $js, 'removeItem(PENDING_QUOTE_KEY)' ), 'and read exactly once, so an abandoned reload cannot reuse it' );
+
+echo "\n[only a row switch leaves a reminder behind]\n";
+// A switch made for one shipment is meant to be undone, so it leaves a notice. A switch made
+// from the header is a decision, so it leaves nothing. Both exits clear the flag server-side -
+// hiding the notice in the browser would bring it back on the next page load.
+ps_check( false !== strpos( $plugin_src, "isset( \$_POST['intent'] )" ), 'the switch reads the intent field' );
+ps_check( false !== strpos( $plugin_src, "'easypost' === \$target && 'row' === \$intent" ), 'and records the reminder only for a row switch to EasyPost' );
+ps_check( false !== strpos( $plugin_src, 'set_transient( self::EP_REMINDER_TRANSIENT, 1, 0 )' ), 'with no expiry: the two exits clear it, not the clock' );
+ps_check( false !== strpos( $plugin_src, 'delete_transient( self::EP_REMINDER_TRANSIENT )' ), 'and any other switch drops it' );
+ps_check( false !== strpos( $plugin_src, "'shipping_desk_dismiss_easypost_reminder'" ), 'the dismiss action is registered' );
+ps_check( false !== strpos( $plugin_src, 'check_ajax_referer( \'shipping_desk_ep_reminder\'' ), 'and checks a nonce of its own' );
+ps_check( false !== strpos( $js, "intent: 'row'" ), 'the row button declares why it is switching' );
+ps_check( false !== strpos( $js, 'shipping_desk_dismiss_easypost_reminder' ), 'and dismiss posts to the server rather than hiding the notice' );
+
 echo "\n[it ships]\n";
 $manifest = $root . '/tools/build-public.php';
 if ( is_file( $manifest ) ) {

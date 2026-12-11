@@ -118,6 +118,33 @@ class Shipping_Desk_Orders_Screen {
                     </p>
                 </div>
             <?php endif; ?>
+            <?php
+            /*
+             * A reminder, not a control - and only for a switch that was meant for one
+             * shipment.
+             *
+             * It appears when EasyPost is on *and* the row button put it there
+             * (`shipping_desk_switch_provider` records that as a transient). A deliberate
+             * switch from the header leaves no flag, so a store that runs EasyPost on purpose
+             * never sees this twice. The money says the same thing: forgetting to switch back
+             * costs cents an order, forgetting to switch *to* EasyPost costs dollars.
+             *
+             * Two exits, and no expiry: switch back (the fix), or dismiss (the flag is dropped
+             * and the notice does not return on the next page load).
+             */
+            ?>
+            <?php if ( 'easypost' === $this->plugin->provider() && $this->plugin->has_easypost_reminder() ) : ?>
+                <div class="notice notice-info inline shipping-desk-ep-reminder"
+                     data-nonce="<?php echo esc_attr( wp_create_nonce( 'shipping_desk_ep_reminder' ) ); ?>">
+                    <p>
+                        <?php esc_html_e( 'EasyPost is on because you switched it for a UPS air shipment. Ground and USPS are usually the same or cheaper on Shippo, so switch back when the air shipments are done.', 'shipping-desk' ); ?>
+                    </p>
+                    <p class="shipping-desk-ep-reminder-actions">
+                        <button type="button" class="button shipping-desk-ep-reminder-back" data-provider="shippo"><?php esc_html_e( 'Switch back to Shippo', 'shipping-desk' ); ?></button>
+                        <button type="button" class="button shipping-desk-ep-reminder-dismiss"><?php esc_html_e( 'Dismiss', 'shipping-desk' ); ?></button>
+                    </p>
+                </div>
+            <?php endif; ?>
             <?php $missing_from = $this->plugin->from_address_problems(); ?>
             <?php if ( ! empty( $missing_from ) ) : ?>
                 <div class="notice notice-warning inline">
@@ -274,6 +301,18 @@ class Shipping_Desk_Orders_Screen {
             ? __( 'Declared value for EasyPost insurance. EasyPost charges 1% of this with a $1.00 minimum (maximum $5,000), prices it at purchase, and adds it to the recorded label cost rather than to the quotes.', 'shipping-desk' )
             : __( 'Declared value for insurance. Set before getting rates.', 'shipping-desk' );
 
+        /*
+         * UPS air is the one family EasyPost is never the more expensive of on any measured
+         * comparison, and the one this store keeps forgetting to switch for.
+         *
+         * One condition, two uses: the flag that says why (method column) and the button that
+         * acts on it (actions column). Both disappear on a row that already has a label and
+         * while EasyPost is already the active provider, where they would be noise.
+         */
+        $air_hint = ! $has_label
+            && 'easypost' !== $provider
+            && Shipping_Desk_Helpers::is_ups_air_service( $method );
+
         // Quotes stored by the last Get Rates, when they are still usable, so a reload
         // or another machine shows the same prices without paying for them again.
         $quote_record = $this->plugin->quote_store()->fresh_quote_record( $order_id );
@@ -311,7 +350,12 @@ class Shipping_Desk_Orders_Screen {
                         <div class="shipping-desk-order-total"><strong><?php echo wp_kses_post( wc_price( $order->get_total(), [ 'currency' => $currency ] ) ); ?></strong></div>
                         <div class="shipping-desk-shipping-paid"><?php esc_html_e( 'Shipping:', 'shipping-desk' ); ?> <?php echo wp_kses_post( wc_price( $shipping_paid, [ 'currency' => $currency ] ) ); ?></div>
                     </td>
-                    <td class="shipping-desk-method"><?php echo esc_html( $method ); ?></td>
+                    <td class="shipping-desk-method">
+                        <?php echo esc_html( $method ); ?>
+                        <?php if ( $air_hint ) : ?>
+                            <span class="shipping-desk-air-hint" title="<?php esc_attr_e( 'UPS air services are usually cheaper on EasyPost.', 'shipping-desk' ); ?>"><?php esc_html_e( 'usually cheaper on EasyPost', 'shipping-desk' ); ?></span>
+                        <?php endif; ?>
+                    </td>
                     <td class="shipping-desk-box-column">
                         <label class="shipping-desk-service-name" for="shipping-desk-box-<?php echo esc_attr( $order_id ); ?>"><?php esc_html_e( 'Box', 'shipping-desk' ); ?></label>
                         <select class="shipping-desk-box-select" id="shipping-desk-box-<?php echo esc_attr( $order_id ); ?>">
@@ -386,6 +430,21 @@ class Shipping_Desk_Orders_Screen {
                             <?php endif; ?>
                             <button type="button" class="shipping-desk-reset-shipping"><?php esc_html_e( 'Reset Shipping', 'shipping-desk' ); ?></button>
                         <?php else : ?>
+                            <?php if ( $air_hint && $this->plugin->provider_selectable( 'easypost' ) ) : ?>
+                                <?php
+                                /*
+                                 * The one-click half: switch the store to EasyPost and quote this
+                                 * order again. It posts the header's own switch action, so the
+                                 * server decides whether the key exists and the page reloads
+                                 * afterwards exactly as the header does. Only rendered when
+                                 * EasyPost actually holds a key - a disabled switch would be a
+                                 * button whose only outcome is an error message.
+                                 */
+                                ?>
+                                <button type="button"
+                                        class="button shipping-desk-use-easypost"
+                                        title="<?php esc_attr_e( 'Switch the label provider to EasyPost and quote this order again. Switch back in the header when the air shipments are done.', 'shipping-desk' ); ?>"><?php esc_html_e( 'Use EasyPost', 'shipping-desk' ); ?></button>
+                            <?php endif; ?>
                             <button type="button" class="shipping-desk-get-rates"><?php esc_html_e( 'Get Rates', 'shipping-desk' ); ?></button>
                             <button type="button" class="shipping-desk-buy-label" disabled><?php esc_html_e( 'Buy Label', 'shipping-desk' ); ?></button>
                         <?php endif; ?>

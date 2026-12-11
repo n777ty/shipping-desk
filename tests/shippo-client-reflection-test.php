@@ -232,6 +232,7 @@ function gate_rate_payload( array $overrides = [] ) {
                 'phone'        => '4151234567',
                 'email'        => 'ada@example.com',
                 'line1'        => '965 Mission St',
+                'line2'        => 'Suite 200',
                 'town'         => 'San Francisco',
                 'postcode'     => '94103',
                 'country_code' => 'US',
@@ -466,6 +467,7 @@ gate_same( 30, (int) $GLOBALS['gate_requests'][0]['args']['timeout'], 'uses the 
 $body = gate_body( 0 );
 gate_same( false, $body['async'], 'async is false on the rates request' );
 gate_same( '965 Mission St', $body['address_to']['street1'], 'maps address line1 -> street1' );
+gate_same( 'Suite 200', $body['address_to']['street2'], 'maps address line2 -> street2' );
 gate_same( 'San Francisco', $body['address_to']['city'], 'maps town -> city' );
 gate_same( 'CA', $body['address_to']['state'], 'maps county -> state' );
 gate_same( '94103', $body['address_to']['zip'], 'maps postcode -> zip' );

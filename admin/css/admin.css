@@ -468,6 +468,23 @@
 .shipping-desk-table .shipping-desk-box-column { width: 13%; }
 
 /*
+ * "usually cheaper on EasyPost": a flag under the shipping method, on the rows whose method
+ * is a UPS air service. That is the one family EasyPost is never the more expensive of the
+ * two on (docs/cross-shop.md), and the one this store keeps forgetting to switch for.
+ *
+ * It sits in the method column because that column is *why* — the service the customer chose.
+ * Small and green like "Best match", so a row can carry a hint without it reading as a
+ * control: there is nothing to click here, and the switch is in the header.
+ */
+.shipping-desk-table .shipping-desk-air-hint {
+    display: block;
+    margin-top: 4px;
+    color: #16733a;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/*
  * Manual box dimensions: hidden until "Manual..." is chosen in the Box dropdown, then a row
  * of three small inputs. The generic number rule already gives them the 30px height, the 6px
  * corners and the 12px type; this only narrows them enough to sit three across the column.

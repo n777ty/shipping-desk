@@ -97,6 +97,34 @@ os_check( false !== strpos( $row, 'class="shipping-desk-reset-shipping"' ), 'and
 os_check( false !== strpos( $row, 'class="shipping-desk-refund-label"' ) && false !== strpos( $row, 'class="shipping-desk-print-label"' ), 'with Refund and Print' );
 os_check( false !== strpos( $row, 'class="shipping-desk-get-rates"' ) && false !== strpos( $row, 'class="shipping-desk-buy-label"' ), 'while an order with no label keeps Get Rates and Buy Label' );
 
+echo "\n[UPS air is flagged, and EasyPost never becomes the quiet default]\n";
+// The saving is small ($5 per 100 orders) and the failure is forgetting, not choosing. So the
+// screen flags the row, offers to switch and quote it in one click, and says which provider is
+// buying. The rule lives in one helper so a future audit can ask the same question.
+os_check( false !== strpos( $row, 'shipping-desk-air-hint' ), 'a UPS air row is flagged in the method column' );
+os_check( false !== strpos( $row, "Shipping_Desk_Helpers::is_ups_air_service( \$method )" ), 'and it asks the shared helper rather than carrying its own list of services' );
+os_check( false !== strpos( $row, "'easypost' !== \$provider" ), 'the flag stays hidden while EasyPost is the active provider' );
+os_check( false !== strpos( $row, '! $has_label' ), 'and on a row that already has a label' );
+os_check( false !== strpos( $row, 'usually cheaper on EasyPost' ), 'the flag says "usually cheaper", with no figure that could go stale' );
+os_check( 2 === substr_count( $row, 'if ( $air_hint' ), 'one condition drives both the flag and the button, so they cannot disagree' );
+
+echo "\n[the row can switch and quote in one click]\n";
+os_check( false !== strpos( $row, 'shipping-desk-use-easypost' ), 'the actions column offers a one-click switch' );
+os_check( false !== strpos( $row, "provider_selectable( 'easypost' )" ), 'and only when EasyPost actually holds a key' );
+os_check( false !== strpos( $row, 'class="button shipping-desk-use-easypost"' ), 'the button carries .button, so the button gate and core geometry both apply' );
+os_check( false !== strpos( $row, 'Switch back in the header' ), 'and its tooltip says the switch is store-wide, not per order' );
+
+echo "\n[the notice appears only for a switch made for one shipment]\n";
+// The banner used to fire whenever EasyPost was active, which told a deliberate EasyPost user
+// that EasyPost was wrong and would have made it wallpaper. Now it asks the plugin whether the
+// row button put the store there, and carries both exits.
+os_check( false !== strpos( $screen, 'has_easypost_reminder()' ), 'the notice asks the plugin how the switch was made' );
+os_check( false !== strpos( $screen, 'EasyPost is on because you switched it' ), 'and says why it is on, not just that it is' );
+os_check( false !== strpos( $screen, 'shipping-desk-ep-reminder-back' ), 'it offers the fix: switch back' );
+os_check( false !== strpos( $screen, 'shipping-desk-ep-reminder-dismiss' ), 'and a dismiss, so a store that means to use EasyPost is not nagged' );
+os_check( 1 === substr_count( $screen, 'class="notice notice-info inline shipping-desk-ep-reminder"' ), 'rendered once for the page, not once per row' );
+os_check( false !== strpos( $screen, "wp_create_nonce( 'shipping_desk_ep_reminder' )" ), 'and carries the nonce the dismiss needs' );
+
 echo "\n[it ships]\n";
 $manifest_path = dirname( __DIR__ ) . '/tools/build-public.php';
 if ( is_file( $manifest_path ) ) {

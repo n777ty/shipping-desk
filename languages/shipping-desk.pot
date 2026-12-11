@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-01T14:36:37+00:00\n"
+"POT-Creation-Date: 2026-12-09T14:09:33+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shipping-desk\n"
@@ -322,6 +322,10 @@ msgstr ""
 msgid "Delete all plugin settings and order shipping meta when this plugin is deleted."
 msgstr ""
 
+#: includes/class-orders-screen.php:144
+msgid "Dismiss"
+msgstr ""
+
 #: includes/class-plugin.php:1952
 msgid "Download JSON"
 msgstr ""
@@ -376,6 +380,10 @@ msgstr ""
 
 #: includes/class-plugin.php:2927
 msgid "EasyPost is in %1$s mode while %2$s is in %3$s mode: customers would be shown corrections produced by that EasyPost key."
+msgstr ""
+
+#: includes/class-orders-screen.php:140
+msgid "EasyPost is on because you switched it for a UPS air shipment. Ground and USPS are usually the same or cheaper on Shippo, so switch back when the air shipments are done."
 msgstr ""
 
 #: includes/class-plugin.php:1185
@@ -611,6 +619,10 @@ msgstr ""
 
 #: includes/class-plugin.php:1210
 msgid "Label refunded. To buy a replacement, click Reset Shipping, then Reship."
+msgstr ""
+
+#: includes/class-orders-screen.php:133
+msgid "Labels are being bought on EasyPost. UPS air services are usually cheaper here; Ground and USPS are usually the same or cheaper on Shippo. Switch back in the header when the air shipments are done."
 msgstr ""
 
 #: includes/class-plugin.php:3346
@@ -1371,8 +1383,16 @@ msgstr ""
 msgid "suite moved to line 2"
 msgstr ""
 
+#: includes/class-orders-screen.php:143
+msgid "Switch back to Shippo"
+msgstr ""
+
 #: includes/class-plugin.php:1087
 msgid "Switch provider first, then change its mode."
+msgstr ""
+
+#: includes/class-orders-screen.php:435
+msgid "Switch the label provider to EasyPost and quote this order again. Switch back in the header when the air shipments are done."
 msgstr ""
 
 #. translators: %s: the mode a click would switch to, e.g. Production
@@ -1640,6 +1660,10 @@ msgstr ""
 msgid "Upload and Restore"
 msgstr ""
 
+#: includes/class-orders-screen.php:345
+msgid "UPS air services are usually cheaper on EasyPost."
+msgstr ""
+
 #: includes/class-plugin.php:764
 msgid "US destinations only, including Puerto Rico, Guam, the US Virgin Islands, American Samoa and the Northern Mariana Islands; other countries are left untouched. Checkout is never blocked, and an unreachable verifier costs the sale nothing. One call per unique address per 90 days."
 msgstr ""
@@ -1652,8 +1676,16 @@ msgstr ""
 msgid "Used for new rate requests and new purchases. Switching back is one radio button; labels already bought keep the provider that sold them."
 msgstr ""
 
+#: includes/class-orders-screen.php:435
+msgid "Use EasyPost"
+msgstr ""
+
 #: includes/class-plugin.php:996
 msgid "Use this to move the store to another site. The file then contains live API keys: store it somewhere safe and delete it when you are done."
+msgstr ""
+
+#: includes/class-orders-screen.php:345
+msgid "usually cheaper on EasyPost"
 msgstr ""
 
 #: includes/class-plugin.php:687

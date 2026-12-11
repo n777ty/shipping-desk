@@ -23,3 +23,6 @@ desktop.ini
 # Run logs the gates and release tools write while working - never part of the plugin
 tests/*.txt
 
+# Move-to-trash target (tools/safe-remove.ps1); recoverable removals land here
+.trash/
+

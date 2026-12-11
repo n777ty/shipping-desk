@@ -713,6 +713,215 @@
     });
 
     /**
+     * "Use EasyPost" on a UPS air row: switch, and quote the row again.
+     *
+     * It is the header's switch - same action, same nonce, same server decisions - so the
+     * page reloads afterwards for the reasons that handler documents: the banner, the
+     * test/production chip, each row's data-provider and the cleared quote record all come
+     * from the server, and no rate can survive a provider change. Patching the table by hand
+     * would have to reproduce four of those in JavaScript and would still leave the banner
+     * missing.
+     *
+     * What the reload would otherwise cost is the box, weight, insurance and signature the
+     * operator has just chosen - and losing those is exactly what makes switching boring
+     * enough to forget. So they travel across the reload in sessionStorage, keyed to the
+     * order, and the row quotes itself again once it is back.
+     */
+    var PENDING_QUOTE_KEY = 'shippingDeskPendingQuote';
+
+    $(document).on('click', '.shipping-desk-use-easypost', function () {
+        var $btn  = $(this);
+        var $row  = $btn.closest('tr');
+        var $wrap = $('.shipping-desk-provider-switch').first();
+        var nonce = $wrap.attr('data-nonce');
+
+        if (!nonce) return;
+
+        var pending = {
+            order: String($row.data('order-id') || ''),
+            boxKey: $row.find('.shipping-desk-box-select').val() || '',
+            weight: $row.find('.shipping-desk-total-weight').val() || '',
+            liability: $row.find('.shipping-desk-liability-amount').val() || '',
+            signature: $row.find('.shipping-desk-signature-confirmation').val() || '',
+            manual: {}
+        };
+        $row.find('.shipping-desk-manual-dimension').each(function () {
+            pending.manual[$(this).data('dimension')] = $(this).val();
+        });
+
+        try {
+            window.sessionStorage.setItem(PENDING_QUOTE_KEY, JSON.stringify(pending));
+        } catch (e) {
+            // No storage (private mode, or disabled): the switch still works, the row just
+            // comes back without its box chosen.
+        }
+
+        var $msg = $('.shipping-desk-provider-msg').first();
+        $btn.prop('disabled', true).text('Switching...');
+        if ($msg.length) {
+            $msg.removeClass('is-error').text('Switching to EasyPost...');
+        }
+
+        $.post(ShippingDesk.ajaxurl, {
+            action: 'shipping_desk_switch_provider',
+            nonce: nonce,
+            provider: 'easypost',
+            // Tells the server this switch was made for one shipment, so it leaves the reminder
+            // behind. A header switch sends nothing and leaves nothing.
+            intent: 'row'
+        }, function (response) {
+            if (response && response.success) {
+                window.location.reload();
+                return;
+            }
+            $btn.prop('disabled', false).text('Use EasyPost');
+            var reason = (response && response.data && response.data.message)
+                ? response.data.message
+                : 'Could not switch provider.';
+            if ($msg.length) {
+                $msg.addClass('is-error').text(reason);
+            }
+        }).fail(function (xhr) {
+            $btn.prop('disabled', false).text('Use EasyPost');
+            if ($msg.length) {
+                $msg.addClass('is-error').text(ajaxErrorMessage(xhr, 'Could not switch provider.'));
+            }
+        });
+    });
+
+    /**
+     * Finish the switch the row button started.
+     *
+     * Runs on every load and does nothing unless a switch left something behind. One-shot:
+     * the key is removed as soon as it is read, so an abandoned reload cannot quote a row
+     * with yesterday's box. Only a row that had a box is quoted - without one the click
+     * would turn the flag into "select a box", which is not what it asked for.
+     */
+    $(function () {
+        var raw = null;
+        try {
+            raw = window.sessionStorage.getItem(PENDING_QUOTE_KEY);
+            if (raw) {
+                window.sessionStorage.removeItem(PENDING_QUOTE_KEY);
+            }
+        } catch (e) {
+            return;
+        }
+        if (!raw) return;
+
+        var pending;
+        try {
+            pending = JSON.parse(raw);
+        } catch (e) {
+            return;
+        }
+        if (!pending || !pending.order) return;
+
+        var orderId = String(pending.order).replace(/[^0-9]/g, '');
+        if (!orderId) return;
+
+        var $row = $('.shipping-desk-table tbody tr[data-order-id="' + orderId + '"]').first();
+        if (!$row.length) return;
+
+        if (pending.boxKey) {
+            $row.find('.shipping-desk-box-select').val(String(pending.boxKey));
+        }
+        if (pending.manual && typeof pending.manual === 'object') {
+            $row.find('.shipping-desk-manual-dimension').each(function () {
+                var dimension = $(this).data('dimension');
+                if (pending.manual[dimension]) {
+                    $(this).val(pending.manual[dimension]);
+                }
+            });
+        }
+        toggleManualDimensions($row);
+
+        if (pending.weight) {
+            $row.find('.shipping-desk-total-weight').val(pending.weight);
+        }
+        if (pending.liability) {
+            $row.find('.shipping-desk-liability-amount').val(pending.liability);
+        }
+        if (pending.signature) {
+            $row.find('.shipping-desk-signature-confirmation').val(pending.signature);
+        }
+        refreshLiabilityEstimate($row);
+
+        if (pending.boxKey) {
+            fetchRatesForRow($row);
+        }
+    });
+
+    /**
+     * The notice's two exits.
+     *
+     * "Switch back" posts the same action the header does and reloads for the same reason: the
+     * notice, the chip, each row's data-provider and the cleared quotes all come from the
+     * server. It does not reuse the header's handler because that one is bound to the pill
+     * segments, and the stylesheet shapes those as pills - a pill inside a notice reads as a
+     * toggle rather than a way out.
+     *
+     * "Dismiss" is the honest one: it drops the flag on the server, so the notice does not
+     * come back on the next page load. Hiding it in the browser only would be worse than
+     * never showing it.
+     */
+    $(document).on('click', '.shipping-desk-ep-reminder-back', function () {
+        var $btn  = $(this);
+        var $wrap = $('.shipping-desk-provider-switch').first();
+        var nonce = $wrap.attr('data-nonce');
+        if (!nonce) return;
+
+        var $msg = $('.shipping-desk-provider-msg').first();
+        $btn.prop('disabled', true).text('Switching...');
+        if ($msg.length) {
+            $msg.removeClass('is-error').text('Switching to Shippo...');
+        }
+
+        $.post(ShippingDesk.ajaxurl, {
+            action: 'shipping_desk_switch_provider',
+            nonce: nonce,
+            provider: $btn.attr('data-provider') || 'shippo'
+        }, function (response) {
+            if (response && response.success) {
+                window.location.reload();
+                return;
+            }
+            $btn.prop('disabled', false).text('Switch back to Shippo');
+            if ($msg.length) {
+                var reason = (response && response.data && response.data.message)
+                    ? response.data.message
+                    : 'Could not switch provider.';
+                $msg.addClass('is-error').text(reason);
+            }
+        }).fail(function (xhr) {
+            $btn.prop('disabled', false).text('Switch back to Shippo');
+            if ($msg.length) {
+                $msg.addClass('is-error').text(ajaxErrorMessage(xhr, 'Could not switch provider.'));
+            }
+        });
+    });
+
+    $(document).on('click', '.shipping-desk-ep-reminder-dismiss', function () {
+        var $btn    = $(this);
+        var $notice = $btn.closest('.shipping-desk-ep-reminder');
+
+        $btn.prop('disabled', true);
+
+        $.post(ShippingDesk.ajaxurl, {
+            action: 'shipping_desk_dismiss_easypost_reminder',
+            nonce: $notice.attr('data-nonce')
+        }, function (response) {
+            if (response && response.success) {
+                $notice.remove();
+                return;
+            }
+            $btn.prop('disabled', false);
+        }).fail(function () {
+            $btn.prop('disabled', false);
+        });
+    });
+
+    /**
      * The address decision an operator has to make before rates can be quoted.
      *
      * The provider's validator (Shippo) or EasyPost returns a corrected address for

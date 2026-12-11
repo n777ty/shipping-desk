@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.8.2
+Stable tag: 1.8.3
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,12 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode.
 
 == Changelog ==
+
+= 1.8.3 =
+* New: an order whose shipping method is a UPS air service - 2nd Day Air, 3 Day Select, Next Day Air - is marked "usually cheaper on EasyPost" under its Shipping Method. That is the one family where EasyPost is never the more expensive of the two: measured over 100 live orders it won 112 comparisons against Shippo, tied 83 and lost none.
+* New: "Use EasyPost" on that row switches the label provider and quotes the order again in one click, and keeps the box, weight, insurance and signature you had already chosen - so it is one click rather than a switch, a reload and a re-selection.
+* New: when EasyPost is switched on for a single shipment that way, a notice says so and offers "Switch back to Shippo" or "Dismiss". A switch made from the header leaves no notice, because that one was deliberate.
+* Note: nothing else changes. Ground, USPS and Veeqo are untouched, no setting moves unless you press the button or the header switch, and there is nothing to configure.
 
 = 1.8.2 =
 * New: the provider selector in the header now reads your API keys. A provider with no key cannot be selected - its button is disabled, with the reason on hover - so you can no longer switch to a provider that cannot quote.
