@@ -9,10 +9,14 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-09T14:09:33+00:00\n"
+"POT-Creation-Date: 2026-12-12T18:19:22+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shipping-desk\n"
+
+#: includes/class-plugin.php:1243
+msgid "\"Retry now\" forgets the hourly wait after a failed attempt, so a database that has just been given the CREATE permission is picked up immediately. \"Clear suggestion history\" deletes every combination learned so far and cannot be undone; each order still records the box it was shipped in."
+msgstr ""
 
 #: includes/class-plugin.php:882
 #, php-format
@@ -132,6 +136,10 @@ msgstr ""
 msgid "A test label is not on the live account, which is why Auto follows the order. Veeqo has no modes."
 msgstr ""
 
+#: includes/class-plugin.php:1191
+msgid "Attributes that do not change the parcel"
+msgstr ""
+
 #: includes/class-plugin.php:2209
 #: includes/class-plugin.php:2226
 msgid "Auto"
@@ -186,10 +194,22 @@ msgstr ""
 msgid "Box / Weight (oz)"
 msgstr ""
 
+#: includes/class-plugin.php:1212
+msgid "Box history"
+msgstr ""
+
 #: includes/class-plugin.php:96
 #: includes/class-plugin.php:97
 #: includes/class-plugin.php:1854
 msgid "Box Settings"
+msgstr ""
+
+#: includes/class-plugin.php:1355
+msgid "Box suggestion history cleared."
+msgstr ""
+
+#: includes/class-plugin.php:1172
+msgid "Box suggestions"
 msgstr ""
 
 #: includes/class-plugin.php:810
@@ -256,6 +276,14 @@ msgstr ""
 msgid "city corrected"
 msgstr ""
 
+#: includes/class-plugin.php:1241
+msgid "Clear suggestion history"
+msgstr ""
+
+#: includes/class-plugin.php:1195
+msgid "Comma-separated attribute names. Two variations that differ only in these share one history, because they are the same parcel - a colour, for example. Everything else counts as shipping-relevant, so a size keeps its own history and a new cosmetic attribute has to be added here before its variations are merged. Leave the field empty to treat every variation as its own item."
+msgstr ""
+
 #: includes/class-plugin.php:634
 msgid "Company"
 msgstr ""
@@ -292,6 +320,10 @@ msgstr ""
 
 #: includes/helpers.php:210
 msgid "country corrected"
+msgstr ""
+
+#: includes/class-plugin.php:1239
+msgid "Create / repair table"
 msgstr ""
 
 #: includes/class-plugin.php:1565
@@ -809,6 +841,10 @@ msgstr ""
 msgid "nothing"
 msgstr ""
 
+#: includes/class-plugin.php:1359
+msgid "Nothing was cleared: the history table does not exist."
+msgstr ""
+
 #: includes/class-plugin.php:2144
 msgid "No transaction or shipment with that id on %1$s (%2$s)."
 msgstr ""
@@ -919,6 +955,10 @@ msgstr ""
 
 #: includes/class-plugin.php
 msgid "Postage bought since midnight, site time. Refunds are not deducted."
+msgstr ""
+
+#: includes/class-plugin.php:1185
+msgid "Pre-select the box these items were shipped in most often"
 msgstr ""
 
 #: includes/class-plugin.php:1615
@@ -1078,6 +1118,10 @@ msgstr ""
 
 #: includes/class-plugin.php:1975
 msgid "Reship Notifications"
+msgstr ""
+
+#: includes/class-plugin.php:1240
+msgid "Retry now"
 msgstr ""
 
 #: includes/class-plugin.php:2085
@@ -1369,6 +1413,10 @@ msgstr ""
 msgid "street standardised"
 msgstr ""
 
+#: includes/class-plugin.php:1179
+msgid "Suggest a box"
+msgstr ""
+
 #. translators: %s: the correction EasyPost suggests
 #: includes/class-easypost-client.php:978
 #, php-format
@@ -1459,8 +1507,20 @@ msgstr ""
 msgid "The address does not have enough detail to verify."
 msgstr ""
 
+#: includes/class-plugin.php:1345
+msgid "The box history table is ready."
+msgstr ""
+
+#: includes/class-orders-screen.php:416
+msgid "The box these exact items and quantities were shipped in most often. Choose another box and this line goes away."
+msgstr ""
+
 #: includes/class-tracking-relay.php:503
 msgid "the carrier"
+msgstr ""
+
+#: includes/class-box-history.php:638
+msgid "The database object is not available."
 msgstr ""
 
 #: includes/class-easypost-client.php:1435
@@ -1477,6 +1537,10 @@ msgstr ""
 
 #: includes/class-shippo-client.php:1459
 msgid "The from address comes from Settings - From Address; blank fields fall back to the store address and admin email."
+msgstr ""
+
+#: includes/class-plugin.php:1227
+msgid "The history table is missing, so nothing is being recorded and no box is suggested. Create it below. If it keeps failing, the database error is shown here: it usually means the database user has no CREATE permission, which is a question for the host."
 msgstr ""
 
 #: includes/class-plugin.php:3065
@@ -1540,6 +1604,10 @@ msgstr ""
 msgid "The Shippo label file has expired and can no longer be downloaded."
 msgstr ""
 
+#: includes/class-box-history.php:648
+msgid "The table could not be created. The database user may not have the CREATE permission."
+msgstr ""
+
 #: includes/class-plugin.php:545
 msgid "The Test API key does not start with \"EZTK\". Check which key was pasted."
 msgstr ""
@@ -1554,6 +1622,14 @@ msgstr ""
 
 #: includes/class-update-checker.php
 msgid "The update package did not match the checksum published with the release, so it was not installed. Try again later, or install the zip from the release page."
+msgstr ""
+
+#: includes/class-box-history.php:625
+msgid "The WordPress upgrade library (wp-admin/includes/upgrade.php) is not available, so the box history table cannot be created."
+msgstr ""
+
+#: includes/class-box-history.php:631
+msgid "The WordPress upgrade library did not provide dbDelta(), so the box history table cannot be created."
 msgstr ""
 
 #: includes/class-easypost-client.php:556
@@ -1624,6 +1700,10 @@ msgstr ""
 msgid "Tried %1$s — %2$s"
 msgstr ""
 
+#: includes/class-plugin.php:1187
+msgid "Turning this off also stops recording new purchases, so a store that has stopped using the suggestion stops feeding it as well. The box used is still recorded on the order itself."
+msgstr ""
+
 #: includes/class-api-client.php:187
 #: includes/class-api-client.php:214
 #, php-format
@@ -1642,6 +1722,10 @@ msgstr ""
 
 #: includes/class-plugin.php:2000
 msgid "Uninstall Behaviour"
+msgstr ""
+
+#: includes/class-plugin.php:1331
+msgid "Unknown action."
 msgstr ""
 
 #: includes/class-plugin.php:862
@@ -1758,6 +1842,10 @@ msgstr ""
 #: includes/class-plugin.php
 #. translators: %s: plugin version, e.g. 1.1.0
 msgid "What's new in Shipping Desk %s"
+msgstr ""
+
+#: includes/class-plugin.php:1174
+msgid "When a label is bought, the box that was used is remembered against the exact combination of items on the order. The next order with the same items and quantities then starts with that box already chosen - a suggestion, which can be changed before quoting."
 msgstr ""
 
 #: includes/class-plugin.php:2916

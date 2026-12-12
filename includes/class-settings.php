@@ -58,6 +58,16 @@ class Shipping_Desk_Settings {
     public function register_settings() {
         register_setting( 'shipping_desk_box_settings', 'shipping_desk_boxes', [ 'sanitize_callback' => [ $this, 'sanitize_boxes' ] ] );
 
+        /*
+         * Box suggestions. Same group as the boxes, because they live on the same form and
+         * describe the same feature; tests/settings-forms-test.php enforces that a group has
+         * exactly one form, so the two checkboxes below cannot be wiped by another page.
+         */
+        register_setting( 'shipping_desk_box_settings', 'shipping_desk_box_suggestions', [ 'sanitize_callback' => function ( $value ) {
+            return $value ? 1 : 0;
+        } ] );
+        register_setting( 'shipping_desk_box_settings', 'shipping_desk_box_cosmetic_attributes', [ 'sanitize_callback' => [ $this, 'sanitize_attribute_list' ] ] );
+
         // Label provider. Defaults to Shippo; EasyPost and Veeqo are one radio
         // button away, and old labels keep their own provider marker either way.
         register_setting( 'shipping_desk_api_settings', 'shipping_desk_provider', [ 'sanitize_callback' => function ( $value ) {
@@ -188,6 +198,36 @@ class Shipping_Desk_Settings {
             ];
         }
         return array_values( $clean );
+    }
+
+    /**
+     * One normalised, comma-separated attribute list.
+     *
+     * The list decides which variation differences are ignored when two products are compared
+     * for a box suggestion: a colour is the same parcel, a size is not. Normalising here means
+     * "PA_Color", "Color" and "color" are one entry, and an emptied field is stored as '' -
+     * choosing "nothing is cosmetic" is a decision, not an unfinished form, so it must not fall
+     * back to the default.
+     *
+     * @param mixed $value Raw submitted value.
+     * @return string
+     */
+    public function sanitize_attribute_list( $value ) {
+        if ( is_array( $value ) ) {
+            $value = implode( ',', array_filter( $value, 'is_scalar' ) );
+        }
+
+        $clean = [];
+
+        foreach ( preg_split( '/[\s,]+/', (string) $value ) as $piece ) {
+            $slug = Shipping_Desk_Box_History::normalize_attribute_slug( $piece );
+
+            if ( '' !== $slug ) {
+                $clean[ $slug ] = true;
+            }
+        }
+
+        return implode( ', ', array_keys( $clean ) );
     }
 
     public function sanitize_from_address( $value ) {

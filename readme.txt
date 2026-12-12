@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.8.3
+Stable tag: 1.9.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,12 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode.
 
 == Changelog ==
+
+= 1.9.0 =
+* New: box suggestions. The box a label was bought with is remembered against the exact combination of items and quantities on that order, so a later order with the same items opens with that box already chosen - with its tare already added to the weight - and a line saying how many past orders it is based on.
+* New: it is a suggestion, not a rule. Choosing another box is one click and removes the line. A one-off "Manual..." box is never remembered, because there is no saved box to pre-select next time, and a box you later delete or re-size simply stops being suggested.
+* New: Box Settings gains a Box suggestions section - an on/off switch, and the variation attributes that do not change the parcel (colour, by default, so two colours of one product share what has been learned about it; a size still does not) - and a Box history section showing how many combinations have been learned, with Create / repair table, Retry now and Clear suggestion history.
+* Note: only labels bought in Production are counted. Test-mode labels are ignored, because the box on a test label is a rehearsal rather than a decision about those items. The table is created on the first admin page load after updating, and nothing is learned until a label is bought with this version.
 
 = 1.8.3 =
 * New: an order whose shipping method is a UPS air service - 2nd Day Air, 3 Day Select, Next Day Air - is marked "usually cheaper on EasyPost" under its Shipping Method. That is the one family where EasyPost is never the more expensive of the two: measured over 100 live orders it won 112 comparisons against Shippo, tied 83 and lost none.

@@ -58,6 +58,9 @@ class Shipping_Desk_Plugin {
     /** @var Shipping_Desk_Quote_Store|null */
     protected $_quote_store = null;
 
+    /** @var Shipping_Desk_Box_History|null */
+    protected $_box_history = null;
+
     /** @var Shipping_Desk_Settings_Transfer|null */
     protected $_settings_transfer = null;
 
@@ -82,10 +85,23 @@ class Shipping_Desk_Plugin {
         $this->orders_screen()->init();
         add_filter( 'plugin_action_links_' . plugin_basename( $this->file ), [ $this, 'filter_action_links' ] );
 
+        // The maintenance buttons on Box Settings post here: they are actions, not settings,
+        // so they cannot go through options.php with the form that holds the boxes.
+        add_action( 'admin_post_shipping_desk_box_history_tool', [ $this, 'handle_box_history_tool' ] );
+
         // AJAX
         foreach ( [ 'shipping_desk_get_rates', 'shipping_desk_printnode_refresh_printers', 'shipping_desk_printnode_status', 'shipping_desk_switch_provider', 'shipping_desk_dismiss_whats_new', 'shipping_desk_dismiss_easypost_reminder' ] as $action ) {
             add_action( 'wp_ajax_' . $action, [ $this, $action ] );
         }
+
+        /*
+         * The box history table is created on the first request after an update rather than in
+         * an activation hook: an in-place plugin update never fires one, so a store that takes
+         * the update would otherwise never get the table. While the schema is current this is
+         * one autoloaded option read; after a failure it retries at most once an hour, so a
+         * database user that cannot create tables costs nothing on every page.
+         */
+        $this->box_history()->maybe_install();
     }
 
     public function load_textdomain() {
@@ -567,8 +583,8 @@ class Shipping_Desk_Plugin {
         if ( strpos( (string) $hook, 'shipping-desk' ) === false ) {
             return;
         }
-        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.8.3' );
-        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.8.3', true );
+        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.9.0' );
+        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.9.0', true );
         wp_localize_script( 'shipping-desk-admin', 'ShippingDesk', [
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'bulkNonce'   => wp_create_nonce( 'shipping_desk_bulk_buy' ),
@@ -1108,6 +1124,7 @@ class Shipping_Desk_Plugin {
         ?>
         <div class="wrap shipping-desk-wrap">
             <h1><?php esc_html_e( 'Box Settings', 'shipping-desk' ); ?></h1>
+            <?php $this->render_box_history_notice(); ?>
             <form method="post" action="options.php" id="shipping-desk-boxes-form">
                 <?php settings_fields( 'shipping_desk_box_settings' ); ?>
                 <table class="widefat fixed striped" id="shipping-desk-boxes-table">
@@ -1149,6 +1166,81 @@ class Shipping_Desk_Plugin {
                     <button type="button" class="button" id="shipping-desk-add-box"><?php esc_html_e( 'Add Box', 'shipping-desk' ); ?></button>
                     <?php submit_button( __( 'Save Boxes', 'shipping-desk' ), 'primary', 'submit', false ); ?>
                 </p>
+
+                <hr />
+
+                <h2><?php esc_html_e( 'Box suggestions', 'shipping-desk' ); ?></h2>
+                <p class="description">
+                    <?php esc_html_e( 'When a label is bought, the box that was used is remembered against the exact combination of items on the order. The next order with the same items and quantities then starts with that box already chosen - a suggestion, which can be changed before quoting.', 'shipping-desk' ); ?>
+                </p>
+
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th scope="row"><?php esc_html_e( 'Suggest a box', 'shipping-desk' ); ?></th>
+                        <td>
+                            <?php // The hidden zero is what makes unticking post 0 rather than nothing. ?>
+                            <input type="hidden" name="shipping_desk_box_suggestions" value="0" />
+                            <label for="shipping-desk-box-suggestions">
+                                <input type="checkbox" id="shipping-desk-box-suggestions" name="shipping_desk_box_suggestions" value="1" <?php checked( (bool) get_option( 'shipping_desk_box_suggestions', 1 ) ); ?> />
+                                <?php esc_html_e( 'Pre-select the box these items were shipped in most often', 'shipping-desk' ); ?>
+                            </label>
+                            <p class="description"><?php esc_html_e( 'Turning this off also stops recording new purchases, so a store that has stopped using the suggestion stops feeding it as well. The box used is still recorded on the order itself.', 'shipping-desk' ); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="shipping-desk-cosmetic-attributes"><?php esc_html_e( 'Attributes that do not change the parcel', 'shipping-desk' ); ?></label></th>
+                        <td>
+                            <input type="text" id="shipping-desk-cosmetic-attributes" name="shipping_desk_box_cosmetic_attributes" class="regular-text" value="<?php echo esc_attr( (string) get_option( 'shipping_desk_box_cosmetic_attributes', Shipping_Desk_Box_History::COSMETIC_DEFAULT ) ); ?>" />
+                            <p class="description">
+                                <?php esc_html_e( 'Comma-separated attribute names. Two variations that differ only in these share one history, because they are the same parcel - a colour, for example. Everything else counts as shipping-relevant, so a size keeps its own history and a new cosmetic attribute has to be added here before its variations are merged. Leave the field empty to treat every variation as its own item.', 'shipping-desk' ); ?>
+                            </p>
+                        </td>
+                    </tr>
+                </table>
+
+                <p>
+                    <?php submit_button( __( 'Save Boxes' ), 'primary', 'save-suggestions', false ); ?>
+                </p>
+            </form>
+            <?php
+            /*
+             * Maintenance, in its own form: nested forms are invalid HTML, and these buttons
+             * post to admin-post rather than options.php because they are actions, not settings.
+             */
+            $box_stats = $this->box_history()->stats();
+            ?>
+            <h2><?php esc_html_e( 'Box history', 'shipping-desk' ); ?></h2>
+            <p class="description">
+                <?php
+                if ( ! empty( $box_stats['table'] ) ) {
+                    printf(
+                        esc_html( _n(
+                            'Table ready: %1$s combination learned from %2$s purchases.',
+                            'Table ready: %1$s combinations learned from %2$s purchases.',
+                            (int) $box_stats['combos'],
+                            'shipping-desk'
+                        ) ),
+                        esc_html( number_format_i18n( (int) $box_stats['combos'] ) ),
+                        esc_html( number_format_i18n( (int) $box_stats['purchases'] ) )
+                    );
+                } else {
+                    esc_html_e( 'The history table is missing, so nothing is being recorded and no box is suggested. Create it below. If it keeps failing, the database error is shown here: it usually means the database user has no CREATE permission, which is a question for the host.', 'shipping-desk' );
+                }
+                ?>
+            </p>
+            <?php if ( empty( $box_stats['table'] ) && ! empty( $box_stats['error'] ) ) : ?>
+                <p><code><?php echo esc_html( (string) $box_stats['error'] ); ?></code></p>
+            <?php endif; ?>
+
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                <?php wp_nonce_field( 'shipping_desk_box_history_tool' ); ?>
+                <input type="hidden" name="action" value="shipping_desk_box_history_tool" />
+                <p>
+                    <button type="submit" class="button" name="tool" value="repair"><?php esc_html_e( 'Create / repair table', 'shipping-desk' ); ?></button>
+                    <button type="submit" class="button" name="tool" value="retry"><?php esc_html_e( 'Retry now', 'shipping-desk' ); ?></button>
+                    <button type="submit" class="button" name="tool" value="clear"><?php esc_html_e( 'Clear suggestion history', 'shipping-desk' ); ?></button>
+                </p>
+                <p class="description"><?php esc_html_e( '"Retry now" forgets the hourly wait after a failed attempt, so a database that has just been given the CREATE permission is picked up immediately. "Clear suggestion history" deletes every combination learned so far and cannot be undone; each order still records the box it was shipped in.', 'shipping-desk' ); ?></p>
             </form>
             <script>
             (function(){
@@ -1176,6 +1268,102 @@ class Shipping_Desk_Plugin {
             </script>
         </div>
         <?php
+    }
+
+    /**
+     * The one-shot result of a maintenance action, shown above the Box Settings form.
+     *
+     * Held in a per-user transient rather than in the URL: the message can be the database's
+     * own error, which is long and full of characters that do not belong in a query string.
+     *
+     * @return void
+     */
+    public function render_box_history_notice() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            return;
+        }
+
+        $notice = get_transient( $this->box_history_notice_key() );
+
+        if ( ! is_array( $notice ) || empty( $notice['message'] ) ) {
+            return;
+        }
+
+        // Read once: a notice that survived a second reload would read as a new failure.
+        delete_transient( $this->box_history_notice_key() );
+
+        printf(
+            '<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>',
+            'error' === ( isset( $notice['status'] ) ? $notice['status'] : '' ) ? 'error' : 'success',
+            esc_html( (string) $notice['message'] )
+        );
+    }
+
+    /**
+     * Transient name for this user's maintenance notice.
+     *
+     * @return string
+     */
+    protected function box_history_notice_key() {
+        return 'shipping_desk_box_history_notice_' . (int) get_current_user_id();
+    }
+
+    /**
+     * Admin-post: the three maintenance buttons on Box Settings.
+     *
+     * "Retry now" and "Create / repair table" both run the install; the difference is that the
+     * second also forgets the hourly backoff a failed attempt leaves behind, which is what a
+     * store needs after its host grants the CREATE permission. The answer is always reported
+     * verbatim, because a database's own words are what tell somebody what to fix.
+     *
+     * @return void
+     */
+    public function handle_box_history_tool() {
+        if ( ! current_user_can( 'manage_woocommerce' ) ) {
+            wp_die( esc_html__( 'Permission denied.', 'shipping-desk' ) );
+        }
+
+        check_admin_referer( 'shipping_desk_box_history_tool' );
+
+        $tool   = isset( $_POST['tool'] ) ? sanitize_key( wp_unslash( $_POST['tool'] ) ) : '';
+        $result = [
+            'status'  => 'error',
+            'message' => __( 'Unknown action.', 'shipping-desk' ),
+        ];
+
+        if ( 'repair' === $tool || 'retry' === $tool ) {
+            if ( 'retry' === $tool ) {
+                delete_transient( Shipping_Desk_Box_History::RETRY_TRANSIENT );
+                delete_transient( Shipping_Desk_Box_History::MISSING_TRANSIENT );
+            }
+
+            $install = $this->box_history()->install();
+
+            $result = ! empty( $install['ok'] )
+                ? [
+                    'status'  => 'success',
+                    'message' => __( 'The box history table is ready.', 'shipping-desk' ),
+                ]
+                : [
+                    'status'  => 'error',
+                    'message' => (string) $install['error'],
+                ];
+        } elseif ( 'clear' === $tool ) {
+            $result = $this->box_history()->clear()
+                ? [
+                    'status'  => 'success',
+                    'message' => __( 'Box suggestion history cleared.', 'shipping-desk' ),
+                ]
+                : [
+                    'status'  => 'error',
+                    'message' => __( 'Nothing was cleared: the history table does not exist.', 'shipping-desk' ),
+                ];
+        }
+
+        set_transient( $this->box_history_notice_key(), $result, 60 );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=shipping-desk-box-settings' ) );
+        exit;
     }
 
     public function render_shipping_desk_settings_page() {
@@ -2020,6 +2208,22 @@ class Shipping_Desk_Plugin {
             $this->_quote_store = new Shipping_Desk_Quote_Store( $this );
         }
         return $this->_quote_store;
+    }
+
+    /**
+     * Lazy instantiation of the box history.
+     *
+     * Public: the orders screen asks it for a suggestion and the purchase code records what
+     * was actually used.
+     *
+     * @return Shipping_Desk_Box_History
+     */
+    public function box_history() {
+        if ( ! isset( $this->_box_history ) ) {
+            require_once $this->path . 'includes/class-box-history.php';
+            $this->_box_history = new Shipping_Desk_Box_History( $this );
+        }
+        return $this->_box_history;
     }
 
     /**

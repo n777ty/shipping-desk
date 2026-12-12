@@ -485,6 +485,19 @@
 }
 
 /*
+ * "Suggested by 8 past orders": the box these exact items went out in most often, shown under
+ * a dropdown that is already pre-selected. The same quiet green as the air hint, because it is
+ * advice rather than a control - the dropdown is the control. Choosing another box removes the
+ * line (admin.js), so it never describes something that is no longer selected.
+ */
+.shipping-desk-table .shipping-desk-box-suggestion {
+    margin: 4px 0 0;
+    color: #16733a;
+    font-size: 11px;
+    line-height: 1.45;
+}
+
+/*
  * Manual box dimensions: hidden until "Manual..." is chosen in the Box dropdown, then a row
  * of three small inputs. The generic number rule already gives them the 30px height, the 6px
  * corners and the 12px type; this only narrows them enough to sit three across the column.

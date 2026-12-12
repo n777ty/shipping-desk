@@ -41,17 +41,41 @@ delete_option( 'shipping_desk_complete_order_on_label' );
     delete_option( 'shipping_desk_whats_new' );
     delete_option( 'shipping_desk_secret_autoload_fixed' );
 
+    // Box suggestions: the two settings, the schema version, and the learned history itself.
+    delete_option( 'shipping_desk_box_suggestions' );
+    delete_option( 'shipping_desk_box_cosmetic_attributes' );
+    delete_option( 'shipping_desk_box_history_db_version' );
+
     // Remove post meta for all orders (HPOS-aware not guaranteed at uninstall; use meta API).
     global $wpdb;
-    $meta_keys = [
-        '_shipping_desk_shipment_id', '_shipping_desk_remote_shipment_id', '_shipping_desk_label_id',
-        '_shipping_desk_label_url', '_shipping_desk_tracking_number', '_shipping_desk_carrier',
-        '_shipping_desk_provider', '_shipping_desk_mode',
-        '_shipping_desk_final_weight_used_oz', '_shipping_desk_box_length', '_shipping_desk_box_width',
-        '_shipping_desk_box_height', '_shipping_desk_box_weight_oz', '_shipping_desk_label_refunded',
-    ];
-    foreach ( $meta_keys as $key ) {
-        $wpdb->delete( $wpdb->postmeta, [ 'meta_key' => $key ], [ '%s' ] );
+
+    /*
+     * The learned box history lives in this plugin's own table, and nothing else reads it.
+     * DROP IF EXISTS needs the same permission creating it needed; if the drop fails the table
+     * simply stays behind, which is no worse than leaving it on purpose.
+     */
+    $wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'shipping_desk_box_history' );
+
+    /*
+     * Order meta is deleted by PREFIX, not from a list.
+     *
+     * The list drifted three times: four keys behind meta_keys(), the block checkout's verdict
+     * that no list ever knew, and keys written by versions since renamed - each drift leaving
+     * data behind on a purge that promised to remove it. The prefix is this plugin's own
+     * namespace, so anything under it is ours; deleting by prefix is what this file already
+     * does for its option and transient sweeps.
+     *
+     * Two storages, too: a store on High-Performance Order Storage keeps order meta in
+     * {prefix}wc_orders_meta, which the postmeta delete never touched.
+     */
+    $orders_meta = $wpdb->prefix . 'wc_orders_meta';
+    $has_hpos    = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $orders_meta ) ) ) === $orders_meta;
+    $meta_like   = $wpdb->esc_like( '_shipping_desk_' ) . '%';
+
+    $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_key LIKE %s", $meta_like ) );
+
+    if ( $has_hpos ) {
+        $wpdb->query( $wpdb->prepare( "DELETE FROM {$orders_meta} WHERE meta_key LIKE %s", $meta_like ) );
     }
 
     // Purchase locks that were never released (a request killed mid-purchase).

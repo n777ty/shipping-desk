@@ -1167,6 +1167,12 @@ class Shipping_Desk_Helpers {
             'box_w'        => '_shipping_desk_box_width',
             'box_h'        => '_shipping_desk_box_height',
             'box_weight'   => '_shipping_desk_box_weight_oz',
+            // Which box was actually used, as the store names it, and the exact combination
+            // of items it was used for. Both are written at purchase: the first makes "what
+            // did we ship this in?" answerable without the history table, the second ties the
+            // order to the counter that the box suggestions are built from.
+            'box_key'      => '_shipping_desk_box_key',
+            'box_combo'    => '_shipping_desk_box_combo_hash',
             'refunded'     => '_shipping_desk_label_refunded',
             // Verdict for a specific address, keyed by its hash. Get Rates is
             // clicked again after every box, signature or insurance change, and
@@ -1174,6 +1180,10 @@ class Shipping_Desk_Helpers {
             // address: editing the address changes the hash and earns a new
             // verdict, so a stale one can never follow the parcel.
             'address_checked' => '_shipping_desk_address_checked',
+            // The block checkout keeps its own verdict. It never renders the classic panel, so
+            // it must not overwrite the classic key; Shipping_Desk_Block_Checkout::DONE_META is
+            // this same literal, and tests/uninstall-test.php fails if the two ever drift.
+            'block_address_checked' => '_shipping_desk_block_address_checked',
             // What the label cost, as recorded at purchase. Kept for the refund rule
             // (only a value we wrote is cleared) and for support questions.
             'cost_paid' => '_shipping_desk_cost_paid',

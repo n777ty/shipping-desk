@@ -440,23 +440,28 @@ upd_check( null === Shipping_Desk_Update_Checker::pending_whats_new( 5 ), 'a dis
 upd_check( is_array( Shipping_Desk_Update_Checker::pending_whats_new( 6 ) ), 'dismissal is per user' );
 
 // The readme is the normal source; the release's notes are the fallback, and nothing at all is
-// the one outcome that is certainly wrong.
+// the one outcome that is certainly wrong. The fixture version is deliberately one no readme
+// will ever carry: the case is a release the readme on disk *cannot* describe, which is exactly
+// what an offered update is - and hard-coding a real version here breaks the day its changelog
+// entry is written, which is the day the release is cut.
+$fixture = '9.8.7';
+
 upd_reset();
 set_transient( Shipping_Desk_Update_Checker::TRANSIENT, [
 	'checked' => time(),
-	'release' => [ 'version' => '1.9.0', 'notes' => "- A note from the release.\n- Another one." ],
+	'release' => [ 'version' => $fixture, 'notes' => "- A note from the release.\n- Another one." ],
 ] );
-$fallback = Shipping_Desk_Update_Checker::cached_notes_bullets( '1.9.0' );
+$fallback = Shipping_Desk_Update_Checker::cached_notes_bullets( $fixture );
 upd_same( [ 'A note from the release.', 'Another one.' ], $fallback, 'the popup can fall back to the release notes' );
-upd_same( array(), Shipping_Desk_Update_Checker::cached_notes_bullets( '1.9.1' ), 'but never for a version the notes do not describe' );
+upd_same( array(), Shipping_Desk_Update_Checker::cached_notes_bullets( '9.8.8' ), 'but never for a version the notes do not describe' );
 upd_same( array(), Shipping_Desk_Update_Checker::cached_notes_bullets( '1.1.0' ), 'and not when the cached release is a different one' );
 
 // The popup's own entry point, which is what uses the fallback: asked for a version the readme
 // does not have, it must still answer.
-upd_same( [ 'A note from the release.', 'Another one.' ], Shipping_Desk_Update_Checker::whats_new_items( '1.9.0' ), 'the popup reads the notes when the readme has no section' );
+upd_same( [ 'A note from the release.', 'Another one.' ], Shipping_Desk_Update_Checker::whats_new_items( $fixture ), 'the popup reads the notes when the readme has no section' );
 upd_same(
 	[ 'Readme bullet.' ],
-	Shipping_Desk_Update_Checker::whats_new_items( '1.9.0', [ '1.9.0' => [ 'Readme bullet.' ] ] ),
+	Shipping_Desk_Update_Checker::whats_new_items( $fixture, [ $fixture => [ 'Readme bullet.' ] ] ),
 	'and the readme when it does'
 );
 

@@ -496,6 +496,9 @@
     $(document).on('change', '.shipping-desk-box-select', function () {
         var $row = $(this).closest('tr');
         toggleManualDimensions($row);
+        // The suggestion described the box that was selected a moment ago. Keeping the line
+        // while another box is chosen would be telling the operator something untrue.
+        $row.find('.shipping-desk-box-suggestion').remove();
         updateTotalWeight($row);
         resetRates($row, 'Box changed. Get rates to refresh quotes.');
     });
@@ -1176,6 +1179,9 @@
         if (inputs.box_key) {
             $row.find('.shipping-desk-box-select').val(String(inputs.box_key));
         }
+        // A restored row shows the box its quotes were priced with, which need not be the one
+        // that was suggested, so the suggestion line goes.
+        $row.find('.shipping-desk-box-suggestion').remove();
         // A Manual row brings its panel and its dimensions back: the record already carries
         // the box it was priced with, so a reload looks like the moment of quoting.
         toggleManualDimensions($row);
@@ -1556,6 +1562,9 @@
             // The dropdown value as well as the box: it lets the server tell a Manual box
             // (whose dimensions must be present) from a saved one.
             box_key: $row.find('.shipping-desk-box-select').val() || '',
+            // The chosen option's identity as well as its place in the list: the history is
+            // keyed on the box itself, so a reordered box list cannot mis-attribute a purchase.
+            box_signature: $row.find('.shipping-desk-box-select option:selected').data('box-key') || '',
             total_weight: totalWeight > 0 ? totalWeight : null
         });
         request.done(function (resp) {
@@ -1884,6 +1893,7 @@
                 vas:          vasFields,
                 box:          getBoxData($row),
                 box_key:      $row.find('.shipping-desk-box-select').val() || '',
+                box_signature: $row.find('.shipping-desk-box-select option:selected').data('box-key') || '',
                 total_weight: parseFloat($row.find('.shipping-desk-total-weight').val()) || 0
             });
         });

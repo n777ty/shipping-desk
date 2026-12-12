@@ -567,6 +567,12 @@ class Shipping_Desk_Labels {
         // record_shipping_cost(), which is a no-op without BrikPanel.
         Shipping_Desk_Helpers::record_daily_spend( $provider, $shipment, $mode );
 
+        // Which box this was, counted against this exact combination of items. Last of the
+        // bookkeeping on purpose: the label is bought and saved by now, so a history that is
+        // unavailable costs the suggestion and nothing else.
+        $box_signature = isset( $_POST['box_signature'] ) ? sanitize_text_field( wp_unslash( $_POST['box_signature'] ) ) : '';
+        $this->record_box_usage( $order, $box, $box_key, $box_signature, $mode );
+
         // Reshipping a completed order does not change its status, so the normal
         // status-change notification never fires. Re-trigger the WooCommerce
         // "Completed order" email so the customer receives the new tracking
@@ -718,7 +724,8 @@ class Shipping_Desk_Labels {
 
             // A manual box carries its dimensions with the entry; if they are missing the run
             // did not come from the Manual panel, so skip rather than buy a zero-dimension parcel.
-            $box_key = isset( $entry['box_key'] ) ? sanitize_text_field( $entry['box_key'] ) : '';
+            $box_key       = isset( $entry['box_key'] ) ? sanitize_text_field( $entry['box_key'] ) : '';
+            $box_signature = isset( $entry['box_signature'] ) ? sanitize_text_field( $entry['box_signature'] ) : '';
             if ( 'manual' === $box_key && $this->box_dimensions_missing( $box ) ) {
                 $skipped[ $order_id ] = __( 'Enter the box length, width and height.', 'shipping-desk' );
                 continue;
@@ -773,8 +780,10 @@ class Shipping_Desk_Labels {
 
             $shipments[ $order_id ] = $ship;
             $order_meta[ $order_id ] = [
-                'box'          => $box,
-                'total_weight' => $total_weight,
+                'box'           => $box,
+                'box_key'       => $box_key,
+                'box_signature' => $box_signature,
+                'total_weight'  => $total_weight,
             ];
         }
 
@@ -875,6 +884,8 @@ class Shipping_Desk_Labels {
                 $this->plugin->quote_store()->delete_quote_record( $order_id );
                 $this->record_shipping_cost( $order, $provider, $mode, $shipment );
                 Shipping_Desk_Helpers::record_daily_spend( $provider, $shipment, $mode );
+                // As in a single purchase: counted only once the label is durable.
+                $this->record_box_usage( $order, $order_data['box'], $order_data['box_key'], $order_data['box_signature'], $mode );
                 $purchased++;
                 unset( $skipped[ $order_id ] );
             }
@@ -903,6 +914,54 @@ class Shipping_Desk_Labels {
                 array_keys( $skipped )
             ),
         ] );
+    }
+
+    /**
+     * Count the box that was bought against the combination of items that bought it.
+     *
+     * The suggestion this feeds is worth having only if it is fed by what was actually spent,
+     * so it runs once the label is durable and never before. Nothing here can fail the
+     * purchase: the history answers an empty result rather than raising anything.
+     *
+     * A one-off "Manual..." box is deliberately not counted: it has no entry in Box Settings
+     * to pre-select next time, so remembering it could only produce a suggestion that cannot
+     * be applied.
+     *
+     * The signature comes from the page the operator was looking at, and is only used if it
+     * still matches a saved box: resolve_saved_box() re-derives it from the option, so a
+     * hand-made request cannot record a box that does not exist.
+     *
+     * @param WC_Order $order         Order that was just shipped.
+     * @param array    $box           The four dimensions the purchase used.
+     * @param string   $box_key       Dropdown value: a saved box, or 'manual'.
+     * @param string   $box_signature Signature of the chosen option, when the page sent one.
+     * @param string   $mode          Key mode the label was bought with: 'test', 'live' or ''.
+     * @return void
+     */
+    protected function record_box_usage( WC_Order $order, array $box, $box_key, $box_signature, $mode ) {
+        if ( 'manual' === (string) $box_key ) {
+            return;
+        }
+
+        /*
+         * A test label is a rehearsal: the box on it was whatever was to hand, not a decision
+         * about that combination. Counting one teaches the suggestion a box that was never
+         * really used for those items, and a store that trials a few dozen test labels ends up
+         * with more noise than the live purchases carry signal.
+         *
+         * Checked here rather than inside the history class, because the mode belongs to the
+         * label that was just bought - only the purchase path knows it.
+         */
+        if ( 'test' === (string) $mode ) {
+            return;
+        }
+
+        $history  = $this->plugin->box_history();
+        $resolved = $history->resolve_saved_box( $box, $box_signature );
+
+        if ( ! empty( $resolved ) ) {
+            $history->record_use( $order, $resolved );
+        }
     }
 
     /**

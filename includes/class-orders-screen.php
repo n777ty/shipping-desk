@@ -87,6 +87,17 @@ class Shipping_Desk_Orders_Screen {
             }
             return (float) ( $a['width'] ?? 0 ) <=> (float) ( $b['width'] ?? 0 );
         } );
+
+        /*
+         * Which box each row should start on, from what was actually bought for the same items
+         * before. One query for the whole page; an empty answer until there is history, and an
+         * immediate empty answer while the feature is switched off.
+         */
+        $suggestions = $this->plugin->box_history()->suggest_for_orders( $orders, $boxes );
+
+        // Housekeeping, at most once a day: forget combinations nobody has shipped for years,
+        // so a discontinued product cannot keep suggesting anything.
+        $this->plugin->box_history()->maybe_prune();
         ?>
         <div class="wrap shipping-desk-wrap">
             <div class="shipping-desk-header">
@@ -170,7 +181,7 @@ class Shipping_Desk_Orders_Screen {
                 <?php $this->render_bulk_actions( $view ); ?>
             <?php endif; ?>
             <?php if ( $view === 'processing' ) : ?>
-                <?php $this->render_processing_table( $orders, $boxes ); ?>
+                <?php $this->render_processing_table( $orders, $boxes, $suggestions ); ?>
             <?php else : ?>
                 <?php $this->render_completed_table( $orders ); ?>
             <?php endif; ?>
@@ -241,7 +252,7 @@ class Shipping_Desk_Orders_Screen {
         <?php
     }
 
-    protected function render_processing_table( $orders, $boxes ) {
+    protected function render_processing_table( $orders, $boxes, $suggestions = [] ) {
         ?>
         <table class="widefat fixed striped shipping-desk-table">
             <thead><tr>
@@ -258,7 +269,8 @@ class Shipping_Desk_Orders_Screen {
             <?php if ( empty( $orders ) ) : ?>
                 <tr><td colspan="8"><?php esc_html_e( 'No processing orders found.', 'shipping-desk' ); ?></td></tr>
             <?php else : foreach ( $orders as $order ) :
-                $this->render_order_row( $order, $boxes );
+                $order_id = $order->get_id();
+                $this->render_order_row( $order, $boxes, isset( $suggestions[ $order_id ] ) ? $suggestions[ $order_id ] : null );
             endforeach; endif; ?>
             </tbody>
         </table>
@@ -271,10 +283,11 @@ class Shipping_Desk_Orders_Screen {
      * Shared by the Processing table and the Completed tab's Reship expansion so
      * both stay in step. Markup is intentionally identical in either context.
      *
-     * @param WC_Order $order Order to render.
-     * @param array    $boxes Box presets for the dropdown.
+     * @param WC_Order   $order      Order to render.
+     * @param array      $boxes      Box presets for the dropdown.
+     * @param array|null $suggestion Box this combination was shipped in most often, or null.
      */
-    protected function render_order_row( $order, $boxes ) {
+    protected function render_order_row( $order, $boxes, $suggestion = null ) {
         $order_id      = $order->get_id();
         $items_weight  = Shipping_Desk_Helpers::get_order_items_weight_oz( $order );
         $method        = Shipping_Desk_Helpers::get_order_shipping_method_label( $order );
@@ -291,6 +304,24 @@ class Shipping_Desk_Orders_Screen {
         $label_id  = (string) $order->get_meta( $m['label_id'] );
         $has_label = '' !== $label_id || '' !== (string) $order->get_meta( $m['remote_id'] );
         $refunded  = (bool) $order->get_meta( $m['refunded'] );
+
+        /*
+         * A suggestion, from what the same items were shipped in. Two things it must never do:
+         *
+         *   - appear on an order that is already labelled. That order is not going to be boxed
+         *     again (the row shows Print/Refund/Reset), so a suggestion there is noise.
+         *   - leave the weight field at the items' weight alone. The field is what the quote is
+         *     priced on, and a box adds its own tare; pre-selecting a box without adding the
+         *     tare would price the parcel lighter than the one on the bench. This mirrors what
+         *     updateTotalWeight() does the moment the operator picks a box by hand.
+         */
+        if ( $has_label ) {
+            $suggestion = null;
+        }
+
+        $suggested_index = null !== $suggestion ? (string) $suggestion['index'] : '';
+        $box_tare        = null !== $suggestion ? (float) $suggestion['box']['weight'] : 0.0;
+        $initial_weight  = $items_weight + $box_tare;
 
         // Services that are priced into the rate. Shippo and EasyPost both price
         // signature confirmation at quote time (EasyPost through shipment
@@ -358,16 +389,39 @@ class Shipping_Desk_Orders_Screen {
                     </td>
                     <td class="shipping-desk-box-column">
                         <label class="shipping-desk-service-name" for="shipping-desk-box-<?php echo esc_attr( $order_id ); ?>"><?php esc_html_e( 'Box', 'shipping-desk' ); ?></label>
-                        <select class="shipping-desk-box-select" id="shipping-desk-box-<?php echo esc_attr( $order_id ); ?>">
+                        <select class="shipping-desk-box-select" id="shipping-desk-box-<?php echo esc_attr( $order_id ); ?>"<?php if ( null !== $suggestion ) : ?> aria-describedby="shipping-desk-box-hint-<?php echo esc_attr( $order_id ); ?>"<?php endif; ?>>
                             <option value=""><?php esc_html_e( 'Select box...', 'shipping-desk' ); ?></option>
                             <?php foreach ( $boxes as $idx => $box ) :
-                                printf( '<option value="%1$s" data-length="%2$s" data-width="%3$s" data-height="%4$s" data-weight="%5$s">%6$s</option>',
+                                printf( '<option value="%1$s" data-length="%2$s" data-width="%3$s" data-height="%4$s" data-weight="%5$s" data-box-key="%6$s"%7$s>%8$s</option>',
                                     esc_attr( $idx ), esc_attr( $box['length'] ?? 0 ), esc_attr( $box['width'] ?? 0 ), esc_attr( $box['height'] ?? 0 ), esc_attr( $box['weight'] ?? 0 ),
+                                    // The box's identity, not its place in this list: the purchase
+                                    // sends it back, so what is recorded survives a box being
+                                    // added, removed or renamed.
+                                    esc_attr( Shipping_Desk_Box_History::box_signature( $box ) ),
+                                    (string) $idx === $suggested_index ? ' selected="selected"' : '',
                                     esc_html( $box['name'] ?? ( 'Box ' . ( $idx + 1 ) ) ) );
                             endforeach; ?>
                             <?php // Last on purpose: the one-off case, below every saved box. ?>
                             <option value="manual"><?php esc_html_e( 'Manual...', 'shipping-desk' ); ?></option>
                         </select>
+                        <?php if ( null !== $suggestion ) : ?>
+                            <?php
+                            /*
+                             * Why a box is already chosen: these exact items went out in it N times.
+                             * Quiet and green like the air hint, because it is advice - the dropdown
+                             * is the control, and choosing another box removes this line (admin.js).
+                             */
+                            ?>
+                            <p class="shipping-desk-box-suggestion" id="shipping-desk-box-hint-<?php echo esc_attr( $order_id ); ?>"
+                               title="<?php esc_attr_e( 'The box these exact items and quantities were shipped in most often. Choose another box and this line goes away.', 'shipping-desk' ); ?>">
+                                <?php
+                                printf(
+                                    esc_html( _n( 'Suggested by %s past order', 'Suggested by %s past orders', (int) $suggestion['count'], 'shipping-desk' ) ),
+                                    esc_html( number_format_i18n( (int) $suggestion['count'] ) )
+                                );
+                                ?>
+                            </p>
+                        <?php endif; ?>
                         <?php
                         /*
                          * Shown only while "Manual..." is chosen (see .is-visible in admin.css).
@@ -382,7 +436,7 @@ class Shipping_Desk_Orders_Screen {
                         </div>
                         <div class="shipping-desk-box-weight-row">
                             <label class="shipping-desk-weight-label" for="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>"><?php esc_html_e( 'Weight', 'shipping-desk' ); ?></label>
-                            <input type="number" step="0.01" min="0" id="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>" class="shipping-desk-total-weight" value="<?php echo esc_attr( number_format( $items_weight, 2, '.', '' ) ); ?>" title="<?php esc_attr_e( 'Calculated from items and box weight; edit to override', 'shipping-desk' ); ?>" />
+                            <input type="number" step="0.01" min="0" id="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>" class="shipping-desk-total-weight" value="<?php echo esc_attr( number_format( $initial_weight, 2, '.', '' ) ); ?>" title="<?php esc_attr_e( 'Calculated from items and box weight; edit to override', 'shipping-desk' ); ?>" />
                         </div>
                     </td>
                     <td class="shipping-desk-services-column">
@@ -559,8 +613,11 @@ class Shipping_Desk_Orders_Screen {
             return (float) ( $a['width'] ?? 0 ) <=> (float) ( $b['width'] ?? 0 );
         } );
 
+        // Same suggestion the list would offer: a reship panel is a purchase row too.
+        $suggestions = $this->plugin->box_history()->suggest_for_orders( [ $order ], $boxes );
+
         ob_start();
-        $this->render_order_row( $order, $boxes );
+        $this->render_order_row( $order, $boxes, isset( $suggestions[ $order->get_id() ] ) ? $suggestions[ $order->get_id() ] : null );
         $html = trim( (string) ob_get_clean() );
 
         // render_order_row() emits a complete <tr>. The detail row is placed in

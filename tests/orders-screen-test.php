@@ -69,7 +69,7 @@ foreach ( array( 'render_orders_page', 'render_bulk_actions', 'render_pagination
 os_check( 0 === preg_match( '/\$this->render_(order_row|processing_table|completed_table|bulk_actions|pagination)\(/', $plugin ), 'and nothing in the plugin still calls them directly' );
 
 echo "\n[what the screen asks of the plugin]\n";
-foreach ( array( 'render_provider_switch', 'render_daily_spend', 'from_address_problems', 'quote_store', 'provider', 'provider_mode' ) as $method ) {
+foreach ( array( 'render_provider_switch', 'render_daily_spend', 'from_address_problems', 'quote_store', 'provider', 'provider_mode', 'box_history' ) as $method ) {
 	$reflection = preg_match( '/(public|protected|private)\s+function\s+' . $method . '\(/', $plugin, $m ) ? $m[1] : 'missing';
 	os_check( 'public' === $reflection && 1 === substr_count( $plugin, "function {$method}(" ), "{$method} is public on the plugin, and defined once" );
 	os_check( false !== strpos( $screen, "\$this->plugin->{$method}(" ), "the screen reaches {$method} through the plugin, not as its own method" );
