@@ -136,6 +136,32 @@ foreach ( array( 'shipping_desk_box_suggestions', 'shipping_desk_box_cosmetic_at
 	un_check( false !== strpos( $uninstall, "delete_option( '" . $option . "' )" ), "{$option} is deleted" );
 }
 
+/*
+ * The print settings, including both silent-print services. CloudPrint is the newer of the two,
+ * so its three options are the ones most likely to be added to the settings class and forgotten
+ * here - a purge that leaves an API secret behind is the failure this pins.
+ */
+echo "\n[the print settings, both services]\n";
+
+$print_options = array(
+	'shipping_desk_printnode_api_key',
+	'shipping_desk_printnode_printer_id',
+	'shipping_desk_cloudprint_client_id',
+	'shipping_desk_cloudprint_client_secret',
+	'shipping_desk_cloudprint_printer_id',
+	'shipping_desk_print_mode',
+	'shipping_desk_print_reference',
+	'shipping_desk_print_reference_text',
+);
+
+foreach ( $print_options as $option ) {
+	un_check( false !== strpos( $uninstall, "delete_option( '" . $option . "' )" ), "{$option} is deleted" );
+}
+
+foreach ( array( 'shipping_desk_cloudprint_client_id', 'shipping_desk_cloudprint_client_secret', 'shipping_desk_cloudprint_printer_id' ) as $option ) {
+	un_check( false !== strpos( $read( 'includes/class-settings.php' ), "'" . $option . "'" ), "{$option} is registered by the settings class" );
+}
+
 un_check(
 	false !== strpos( $uninstall, '_transient_shipping_desk_' ),
 	'this plugin\'s transients are swept by prefix, which covers the maintenance notice'

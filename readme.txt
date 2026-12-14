@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.10.0
+Stable tag: 1.11.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,7 +31,7 @@ Shipping Desk puts the whole label workflow on one screen: pick a box, get rates
 
 **Printing**
 
-* Browser printing, or silent server-side printing through PrintNode.
+* Browser printing, or silent server-side printing through PrintNode or CloudPrint.
 * Both paths receive the same 4x6 file.
 
 **Providers**
@@ -47,11 +47,11 @@ Each provider has its own rate limits and the plugin paces bulk work to match: b
 1. Upload the plugin folder to `/wp-content/plugins/`, or install the zip through **Plugins → Add New → Upload Plugin**.
 2. Activate **Shipping Desk**.
 3. Open **Shipping Desk → Settings** and paste the API key for the provider you use, then choose the test/live key mode next to the provider selector.
-4. Optional: for silent printing, add a PrintNode API key, refresh the printer list and pick a printer.
+4. Optional: for silent printing, open **Print Settings** and add a PrintNode API key or a CloudPrint client ID and secret, refresh the printer list and pick a printer.
 
 = Upgrading from Veeqo Shipping =
 
-If the older **Veeqo Shipping** plugin (plugin folder `veeqo-shipping`) is installed, deactivate it before activating Shipping Desk: they are different plugins to WordPress, and both active at once would double-register the order-screen hooks. This build does not read that build's options or its per-order label data, so if you are moving from it, keep the old plugin installed until you have finished printing or refunding any label you still need there.
+If the older **Veeqo Shipping** plugin is installed, deactivate it before activating Shipping Desk: they are different plugins to WordPress, and both active at once would double-register the order-screen hooks. This build does not read that build's options or its per-order label data, so if you are moving from it, keep the old plugin installed until you have finished printing or refunding any label you still need there.
 
 == Frequently Asked Questions ==
 
@@ -65,7 +65,7 @@ Yes. Every order records the provider that bought its label, and print, refund a
 
 = Why is my label printing small in the bottom corner? =
 
-That is the 4x6 printer fitting a larger page. Shipping Desk crops the page box to 4x6 before printing, on both the browser and PrintNode paths. If you print a label saved from the provider's own dashboard, it still has the carrier's page size and will scale.
+That is the 4x6 printer fitting a larger page. Shipping Desk crops the page box to 4x6 before printing, on the browser, PrintNode and CloudPrint paths alike. If you print a label saved from the provider's own dashboard, it still has the carrier's page size and will scale.
 
 = Where do I get API keys? =
 
@@ -79,9 +79,15 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 
 1. The orders screen with provider buttons, test/live chip and the rates panel.
 2. A rate list with the matching service preselected.
-3. Printable label options, including PrintNode.
+3. Printable label options, including PrintNode and CloudPrint.
 
 == Changelog ==
+
+= 1.11.0 =
+* New: silent server-side printing can use CloudPrint as well as PrintNode, side by side on Print Settings. Each keeps its own credentials, so switching between them loses neither.
+* New: Print Mode now offers three choices - browser, Server Print (PrintNode) and Server Print (CloudPrint). Whichever is selected prints from the row's Print button, and a bulk run says which service it is printing through in its status line.
+* New: a bulk run started while Print Mode is Browser prefers CloudPrint and uses PrintNode only when CloudPrint is not configured at all. Once a service is chosen for a run it is never swapped for the other one after a failure, because a timeout does not mean the label did not print.
+* Changed: the "PrintNode must be configured" messages now name the selected service and say what is missing - the Client ID, Client Secret and printer for CloudPrint, or the API key and printer for PrintNode.
 
 = 1.10.0 =
 * New: the weight field is remembered as well as the box. When the operator types the actual weight over items-plus-box - the paper and bubble wrap a parcel really needs - that difference is stored against the same item combination and offered back next time those items are shipped, added on top of the items and the box tare.

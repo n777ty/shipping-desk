@@ -9,13 +9,17 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-13T04:20:12+00:00\n"
+"POT-Creation-Date: 2026-12-14T18:45:44+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shipping-desk\n"
 
 #: includes/class-plugin.php:1243
 msgid "\"Retry now\" forgets the hourly wait after a failed attempt, so a database that has just been given the CREATE permission is picked up immediately. \"Clear suggestion history\" deletes every combination learned so far and cannot be undone; each order still records the box it was shipped in."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:405
+msgid "%1$s (request %2$s)"
 msgstr ""
 
 #: includes/class-plugin.php:882
@@ -71,6 +75,14 @@ msgstr ""
 #: includes/class-plugin.php:2935
 #. translators: %s: insurance premium, formatted with currency.
 msgid "(premium %s)"
+msgstr ""
+
+#: includes/class-plugin.php:730
+msgid "- cannot print PDFs"
+msgstr ""
+
+#: includes/class-plugin.php:740
+msgid "- default media %1$.1f x %2$.1f in, not 4 x 6 (labels ask for 4 x 6)"
 msgstr ""
 
 #: includes/class-plugin.php:1432
@@ -278,6 +290,62 @@ msgstr ""
 
 #: includes/class-plugin.php:1241
 msgid "Clear suggestion history"
+msgstr ""
+
+#: includes/class-plugin.php:504
+msgid "Client ID"
+msgstr ""
+
+#: includes/class-plugin.php:508
+msgid "Client Secret"
+msgstr ""
+
+#: includes/class-plugin.php:535
+msgid "CloudPrint"
+msgstr ""
+
+#: includes/class-plugin.php:501
+msgid "CloudPrint (server printing)"
+msgstr ""
+
+#: includes/class-cloudprint-client.php:523
+msgid "CloudPrint can only fetch a label from a public https address, so this one was not sent."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:84
+msgid "CloudPrint Client ID and Client Secret are not set."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:200
+msgid "CloudPrint did not return an access token."
+msgstr ""
+
+#: includes/class-plugin.php:542
+msgid "CloudPrint is not ready yet: a Client ID, a Client Secret and a printer are all needed."
+msgstr ""
+
+#: includes/class-plugin.php:541
+msgid "CloudPrint is ready: credentials and a printer are set."
+msgstr ""
+
+#: includes/class-plugin.php:2520
+msgid "CloudPrint is the selected print service but is not fully configured: set the Client ID, the Client Secret and a printer under Print Settings."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:556
+msgid "CloudPrint printer not selected."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:240
+msgid "CloudPrint rejected the Client ID or Client Secret. Check both, then save again."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:394
+msgid "CloudPrint returned HTTP %1$d: %2$s"
+msgstr ""
+
+#: includes/class-cloudprint-client.php:386
+msgid "CloudPrint returned HTTP %d."
 msgstr ""
 
 #: includes/class-plugin.php:1195
@@ -498,6 +566,10 @@ msgstr ""
 msgid "Enter the box length, width and height before getting rates."
 msgstr ""
 
+#: includes/class-plugin.php:665
+msgid "Enter the Client ID and Client Secret and save, then refresh printers."
+msgstr ""
+
 #: includes/class-plugin.php:1700
 msgid "Enter the EasyPost shipment id from the order note."
 msgstr ""
@@ -571,6 +643,10 @@ msgstr ""
 
 #: includes/class-plugin.php:1966
 msgid "Imported values replace the current settings."
+msgstr ""
+
+#: includes/class-plugin.php:534
+msgid "Install the CloudPrint Agent on the computer with the printer and sign it in to this account. The client app needs the printers:read, documents:write and print_jobs:write scopes."
 msgstr ""
 
 #: includes/class-plugin.php:1542
@@ -659,6 +735,10 @@ msgstr ""
 
 #: includes/class-orders-screen.php:133
 msgid "Labels are being bought on EasyPost. UPS air services are usually cheaper here; Ground and USPS are usually the same or cheaper on Shippo. Switch back in the header when the air shipments are done."
+msgstr ""
+
+#: includes/class-label-actions.php:620
+msgid "Label sent to CloudPrint."
 msgstr ""
 
 #: includes/class-plugin.php:3346
@@ -804,6 +884,10 @@ msgstr ""
 #: includes/class-plugin.php:852
 #: includes/class-plugin.php:868
 msgid "No printers found."
+msgstr ""
+
+#: includes/class-plugin.php:676
+msgid "No printers found. Install the CloudPrint Agent on the computer with the printer and sign it in to this account."
 msgstr ""
 
 #: includes/class-plugin.php:1436
@@ -1001,6 +1085,10 @@ msgstr ""
 msgid "PrintNode API key is not set."
 msgstr ""
 
+#: includes/class-plugin.php:2523
+msgid "PrintNode is the selected print service but is not fully configured: set the API key and a printer under Print Settings."
+msgstr ""
+
 #: includes/class-plugin.php:3306
 #: includes/class-plugin.php:3631
 #: includes/class-plugin.php:3671
@@ -1163,8 +1251,16 @@ msgstr ""
 msgid "Send the WooCommerce \"Completed order\" email when a completed order is reshipped."
 msgstr ""
 
+#: includes/class-plugin.php:455
+msgid "Server Print (CloudPrint)  -  send directly to a printer"
+msgstr ""
+
 #: includes/class-plugin.php:811
 msgid "Server Print (PrintNode)  -  send directly to a printer"
+msgstr ""
+
+#: includes/class-plugin.php:2532
+msgid "Server printing is not configured. Set up CloudPrint or PrintNode under Print Settings."
 msgstr ""
 
 #: includes/class-plugin.php:1430
@@ -1240,6 +1336,10 @@ msgstr ""
 msgid "Shipping Desk"
 msgstr ""
 
+#: includes/class-label-actions.php:238
+msgid "Shipping Desk: %3$s received a %1$s x %2$s in page, which is not 4 x 6. A printer loaded with 4 x 6 labels may clip it."
+msgstr ""
+
 #: includes/class-plugin.php:3349
 msgid "Shipping Desk: insurance for %1$s was requested, but EasyPost reports this label insured for %2$s. It is not covered as ordered - check before shipping."
 msgstr ""
@@ -1262,6 +1362,10 @@ msgstr ""
 
 #: includes/class-plugin.php:3504
 msgid "Shipping Desk: shipping state reset  -  a new label can now be purchased."
+msgstr ""
+
+#: includes/class-label-actions.php:254
+msgid "Shipping Desk: the label file could not be downloaded, so CloudPrint was given the link instead. On a printer whose paper does not match the label size, that can print clipped."
 msgstr ""
 
 #: includes/class-plugin.php:3369
@@ -1379,6 +1483,10 @@ msgstr ""
 #: includes/class-plugin.php:2890
 #: includes/class-plugin.php:3231
 msgid "Shippo Transaction ID:"
+msgstr ""
+
+#: includes/class-plugin.php:521
+msgid "Shown in clear text, like the PrintNode key, so the browser does not offer to remember it as a password."
 msgstr ""
 
 #: includes/class-plugin.php:1531
@@ -1523,6 +1631,10 @@ msgstr ""
 msgid "the carrier"
 msgstr ""
 
+#: includes/class-cloudprint-client.php:249
+msgid "The CloudPrint client app is missing a permission this plugin needs. Grant it these scopes: %s"
+msgstr ""
+
 #: includes/class-box-history.php:638
 msgid "The database object is not available."
 msgstr ""
@@ -1575,6 +1687,14 @@ msgstr ""
 #: includes/class-plugin.php:2750
 #, php-format
 msgid "The request was interrupted by a PHP error: %1$s (%2$s:%3$d). Check the Shippo dashboard before buying again."
+msgstr ""
+
+#: includes/class-cloudprint-client.php:487
+msgid "There was no label file to send to CloudPrint."
+msgstr ""
+
+#: includes/class-plugin.php:742
+msgid "The saved CloudPrint printer is not in this account's printer list. Check that the Client ID belongs to the account the agent is signed in to, then choose the printer again."
 msgstr ""
 
 #: includes/class-plugin.php:2811
@@ -1730,6 +1850,10 @@ msgstr ""
 
 #: includes/class-plugin.php:1331
 msgid "Unknown action."
+msgstr ""
+
+#: includes/class-plugin.php:693
+msgid "Unknown Agent"
 msgstr ""
 
 #: includes/class-plugin.php:862

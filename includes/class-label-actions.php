@@ -197,52 +197,68 @@ class Shipping_Desk_Label_Actions {
             wp_send_json_error( [ 'message' => __( 'The shipping provider did not return a label URL.', 'shipping-desk' ) ], 500 );
         }
 
-        // If PrintNode mode is enabled, send the job to the server printer.
-        $force_printnode = ! empty( $_POST['print_node'] );
-        if ( $force_printnode || 'printnode' === get_option( 'shipping_desk_print_mode', 'browser' ) ) {
-            $printer_id = (int) get_option( 'shipping_desk_printnode_printer_id', 0 );
-            if ( ! $printer_id ) {
-                wp_send_json_error( [ 'message' => __( 'PrintNode printer not selected.', 'shipping-desk' ) ], 400 );
+        /*
+         * A silent print: the row's Print button while a server mode is selected, or a bulk run,
+         * which posts server_print because a browser popup cannot be opened once per row.
+         *
+         * print_node is the old name for the same flag and is still accepted, so a cached
+         * admin.js cannot turn a bulk run into a row of blocked popups.
+         */
+        $forced  = ! empty( $_POST['server_print'] ) || ! empty( $_POST['print_node'] );
+        $service = $forced ? $this->plugin->print_service_for_forced_print() : $this->plugin->print_service();
+
+        if ( $forced && '' === $service ) {
+            wp_send_json_error( [ 'message' => $this->plugin->print_service_none_message() ], 400 );
+        }
+
+        if ( '' !== $service ) {
+            if ( ! $this->plugin->print_service_is_ready( $service ) ) {
+                wp_send_json_error( [ 'message' => $this->plugin->print_service_message( $service ) ], 400 );
             }
+
             $title  = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : 'Shipping Label';
+            $result = $this->print_label_server_side( $target, $title, $service, $label_url );
 
-            // A client that can hand back label bytes gets used directly: EasyPost's UPS
-            // labels arrive on a 4x7 page that is a 4x6 label plus a blank inch, and a
-            // 4x6 printer "fits" the taller page and shrinks the whole label. The client
-            // crops the page box, and PrintNode accepts the bytes as base64 — which also
-            // removes its need to fetch the carrier's storage URL itself.
-            $printable = null;
-            if ( method_exists( $target['client'], 'get_printable_label_pdf' ) ) {
-                $printable = $target['client']->get_printable_label_pdf( $target['reference'] );
-            }
-
-            if ( is_array( $printable ) && ! empty( $printable['bytes'] ) ) {
-                $result = $this->plugin->printnode()->send_print_job(
-                    $printer_id,
-                    $title,
-                    'pdf_base64',
-                    base64_encode( $printable['bytes'] ),
-                    'Shipping Desk'
-                );
-            } else {
-                // Fall back to a URL: either a client that cannot produce bytes, or a
-                // download that failed. Printing must not break because our fetch did.
-                if ( method_exists( $target['client'], 'get_label_pdf_url' ) ) {
-                    $pdf_url = $target['client']->get_label_pdf_url( $target['reference'] );
-                    if ( is_wp_error( $pdf_url ) ) {
-                        wp_send_json_error( [ 'message' => $pdf_url->get_error_message() ], 500 );
-                    }
-                    $label_url = Shipping_Desk_Helpers::absolute_url( $pdf_url );
-                }
-
-                $result = $this->plugin->printnode()->send_print_job( $printer_id, $title, 'pdf_uri', $label_url, 'Shipping Desk' );
-            }
             if ( is_wp_error( $result ) ) {
                 wp_send_json_error( [ 'message' => $result->get_error_message() ], 500 );
             }
+
+            /*
+             * A page that is not the 4 x 6 the printer is loaded with is the one thing a clipped
+             * label never mentions. Recording it on the order turns "it printed wrong" into a
+             * number somebody can act on.
+             */
+            if ( $context['order'] && is_array( $result['page_in'] ) ) {
+                $page = $result['page_in'];
+
+                if ( abs( 4.0 - $page[0] ) > 0.05 || abs( 6.0 - $page[1] ) > 0.05 ) {
+                    $context['order']->add_order_note(
+                        sprintf(
+                            /* translators: 1: page width in inches, 2: page height in inches, 3: service name */
+                            __( 'Shipping Desk: %3$s received a %1$s x %2$s in page, which is not 4 x 6. A printer loaded with 4 x 6 labels may clip it.', 'shipping-desk' ),
+                            number_format_i18n( $page[0], 2 ),
+                            number_format_i18n( $page[1], 2 ),
+                            'cloudprint' === $result['service'] ? 'CloudPrint' : 'PrintNode'
+                        )
+                    );
+                }
+            }
+
+            /*
+             * A label that had to go by link is the one route that prints clipped on a printer
+             * whose paper does not match, so it is recorded rather than left to look like every
+             * other job.
+             */
+            if ( $context['order'] && 'cloudprint' === $result['service'] && 'url' === $result['transport'] ) {
+                $context['order']->add_order_note(
+                    __( 'Shipping Desk: the label file could not be downloaded, so CloudPrint was given the link instead. On a printer whose paper does not match the label size, that can print clipped.', 'shipping-desk' )
+                );
+            }
+
             wp_send_json_success( [
-                'print_job_id' => $result['id'] ?? 0,
-                'message'      => __( 'Label sent to PrintNode.', 'shipping-desk' ),
+                'print_job_id' => $result['print_job_id'],
+                'service'      => $result['service'],
+                'message'      => $this->print_sent_message( $result['service'] ),
             ] );
         }
 
@@ -487,20 +503,290 @@ class Shipping_Desk_Label_Actions {
             wp_send_json_error( [ 'message' => __( 'The shipping provider did not return a label URL.', 'shipping-desk' ) ], 500 );
         }
 
-        $printer_id = (int) get_option( 'shipping_desk_printnode_printer_id', 0 );
-        if ( ! $printer_id ) {
-            wp_send_json_error( [ 'message' => __( 'PrintNode printer not selected.', 'shipping-desk' ) ], 400 );
+        // The action names PrintNode, so it stays PrintNode whatever the mode says: it is the
+        // explicit "send this one to PrintNode" call.
+        if ( ! $this->plugin->print_service_is_ready( 'printnode' ) ) {
+            wp_send_json_error( [ 'message' => $this->plugin->print_service_message( 'printnode' ) ], 400 );
         }
 
         $title  = isset( $_POST['title'] ) ? sanitize_text_field( wp_unslash( $_POST['title'] ) ) : 'Shipping Label';
-        $result = $this->plugin->printnode()->send_print_job( $printer_id, $title, 'pdf_uri', $label_url, 'Shipping Desk' );
+        $result = $this->print_label_server_side( $target, $title, 'printnode', $label_url );
         if ( is_wp_error( $result ) ) {
             wp_send_json_error( [ 'message' => $result->get_error_message() ], 500 );
         }
 
         wp_send_json_success( [
-            'print_job_id' => $result['id'] ?? 0,
-            'message'      => __( 'Label sent to PrintNode.', 'shipping-desk' ),
+            'print_job_id' => $result['print_job_id'],
+            'service'      => $result['service'],
+            'message'      => $this->print_sent_message( 'printnode' ),
         ] );
+    }
+
+    /* -- Sending a job to a printer -------------------------------------------- */
+
+    /**
+     * Send a label to a server print service.
+     *
+     * Bytes are preferred for both services. A client that can hand back the label PDF has
+     * already produced the 4x6 files that print correctly - EasyPost's UPS label arrives on a
+     * 4x7 page that is a 4x6 label plus a blank inch, and the client crops the page box - and a
+     * job CloudPrint does not have to fetch cannot fail to fetch. A provider whose label exists
+     * only as a URL still works: PrintNode and CloudPrint both fetch it, so printing never breaks
+     * because our own download did.
+     *
+     * @param array  $target    Client and reference from label_client().
+     * @param string $title     Job title.
+     * @param string $service   'printnode' or 'cloudprint'; already known to be ready.
+     * @param string $label_url Already-resolved fallback URL.
+     * @return array|WP_Error   ['service' => string, 'print_job_id' => string]
+     */
+    protected function print_label_server_side( array $target, $title, $service, $label_url ) {
+        $bytes = null;
+
+        if ( method_exists( $target['client'], 'get_printable_label_pdf' ) ) {
+            $printable = $target['client']->get_printable_label_pdf( $target['reference'] );
+            if ( is_array( $printable ) && ! empty( $printable['bytes'] ) ) {
+                $bytes = (string) $printable['bytes'];
+            }
+        }
+
+        $pdf_url = (string) $label_url;
+        if ( method_exists( $target['client'], 'get_label_pdf_url' ) ) {
+            $candidate = $target['client']->get_label_pdf_url( $target['reference'] );
+            if ( is_wp_error( $candidate ) ) {
+                return $candidate;
+            }
+            $candidate = Shipping_Desk_Helpers::absolute_url( $candidate );
+            if ( '' !== $candidate ) {
+                $pdf_url = $candidate;
+            }
+        }
+
+        /*
+         * A provider that hands back no bytes (Shippo, Veeqo) is downloaded rather than handed to
+         * CloudPrint as a URL. This is the difference observed on a real store: a 4x6 label sent
+         * by URL was rendered against the printer's profile - a 4x4 default, so two inches were
+         * cut off - while the very same format uploaded as bytes printed correctly. PrintNode
+         * prints the URL fine, so the document is not the problem; the transport is.
+         *
+         * A failed download is not an error: the URL is still there to fall back on.
+         */
+        if ( null === $bytes && '' !== $pdf_url ) {
+            $downloaded = $this->download_label_pdf( $pdf_url );
+            if ( null !== $downloaded ) {
+                $bytes = $downloaded;
+            }
+        }
+
+        /*
+         * Which route the label actually took. This is the one thing about a print that varies from
+         * job to job - a download that failed sends the same label down the URL route, which is the
+         * route that clips on a printer whose paper does not match - and it is invisible unless it
+         * is recorded.
+         */
+        $transport = null === $bytes ? 'url' : 'bytes';
+
+        if ( 'cloudprint' === $service ) {
+            $printer_id = $this->plugin->cloudprint_printer_id();
+            $key        = $this->print_job_key( $service, $target['reference'] );
+            $options    = [
+                'idempotency_key' => $key,
+                'request_id'      => $key,
+            ];
+
+            /*
+             * A thermal printer's own default media is whatever its Windows queue was last set
+             * to, and the agent reports that as the printer's profile: one store's showed
+             * 101.6 x 101.6 mm - a 4x4 square - on a 4x6 label printer. Left to that default a
+             * 4x6 document is clipped to the square, so every job states the stock it needs.
+             * A store running a different label size changes this with the filter.
+             */
+            $media = (array) apply_filters( 'shipping_desk_cloudprint_media_mm', [ 'width' => 101.6, 'height' => 152.4 ] );
+
+            if ( isset( $media['width'], $media['height'] ) && is_numeric( $media['width'] ) && is_numeric( $media['height'] ) ) {
+                $options['media_width_mm']  = (float) $media['width'];
+                $options['media_height_mm'] = (float) $media['height'];
+            }
+
+            /*
+             * The document is sent at its own size. That is the combination proven on the store
+             * that reported this: a 4x6 label uploaded at its own size prints, a label CloudPrint
+             * fetched by URL does not, and asking for "fit" made a Mac agent shrink a 4x6 label
+             * onto its 4x4 default media instead of filling it. Only the URL fallback is fitted,
+             * because nothing about a page we have not seen is ours to trust.
+             */
+            $url_options = array_merge( $options, [ 'scale_mode' => 'fit' ] );
+
+            if ( null !== $bytes ) {
+                $result = $this->plugin->cloudprint()->send_pdf_base64( $printer_id, $title, $bytes, $options );
+
+                /*
+                 * 413 is the one failure another transport can fix, and it is unambiguous: nothing
+                 * was queued, so asking again by URL cannot print twice. The key must change with
+                 * the payload, or CloudPrint answers 409 to a different body under the same key.
+                 */
+                if ( is_wp_error( $result ) && 413 === $this->error_status( $result ) && '' !== $pdf_url ) {
+                    $url_options['idempotency_key'] = substr( $key . '-url', 0, 128 );
+                    $result                         = $this->plugin->cloudprint()->send_pdf_url( $printer_id, $title, $pdf_url, $url_options );
+                }
+            } else {
+                $result = $this->plugin->cloudprint()->send_pdf_url( $printer_id, $title, $pdf_url, $url_options );
+            }
+        } else {
+            $printer_id = (int) get_option( 'shipping_desk_printnode_printer_id', 0 );
+
+            $result = null !== $bytes
+                ? $this->plugin->printnode()->send_print_job( $printer_id, $title, 'pdf_base64', base64_encode( $bytes ), 'Shipping Desk' )
+                : $this->plugin->printnode()->send_print_job( $printer_id, $title, 'pdf_uri', $pdf_url, 'Shipping Desk' );
+        }
+
+        if ( is_wp_error( $result ) ) {
+            return $result;
+        }
+
+        return [
+            'service'      => $service,
+            'print_job_id' => 'cloudprint' === $service
+                ? ( isset( $result['print_job_id'] ) ? (string) $result['print_job_id'] : '' )
+                : ( isset( $result['id'] ) ? (string) $result['id'] : '' ),
+            'page_in'      => $this->label_page_inches( $bytes ),
+            'transport'    => $transport,
+        ];
+    }
+
+    /**
+     * Download a label PDF so it can be uploaded instead of linked.
+     *
+     * Null, not a WP_Error, on any failure: the caller falls back to handing CloudPrint the URL,
+     * and printing must not break because our own download did.
+     *
+     * @param string $url Absolute label URL.
+     * @return string|null PDF bytes, or null.
+     */
+    protected function download_label_pdf( $url ) {
+        $url    = trim( (string) $url );
+        $scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+
+        if ( '' === $url || 'https' !== $scheme ) {
+            return null;
+        }
+
+        /*
+         * Two attempts. A signed carrier URL that timed out once normally answers the second time,
+         * and this retry is what stops one network blip pushing the label onto the URL route - the
+         * route that prints clipped on a printer whose paper does not match. A 4xx is not retried:
+         * the URL is the problem and asking again will not help.
+         */
+        for ( $attempt = 0; $attempt < 2; $attempt++ ) {
+            $response = wp_remote_get(
+                $url,
+                [
+                    'headers' => [ 'Accept' => 'application/pdf' ],
+                    'timeout' => 20,
+                ]
+            );
+
+            if ( is_wp_error( $response ) ) {
+                continue;
+            }
+
+            $code = (int) wp_remote_retrieve_response_code( $response );
+            $body = (string) wp_remote_retrieve_body( $response );
+
+            // A PDF reader tolerates leading whitespace before %PDF; so does this.
+            if ( $code >= 200 && $code < 300 && 0 === strpos( ltrim( $body ), '%PDF' ) ) {
+                return $body;
+            }
+
+            if ( $code >= 400 && $code < 500 ) {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The first page's size in inches, or null when it cannot be read.
+     *
+     * A clipped label never says why. This is what lets the order say "the page CloudPrint got
+     * was 4.17 x 7.00 in, not 4 x 6" - which is either the explanation or the proof that the
+     * document was right and the printer is doing something else.
+     *
+     * @param string|null $bytes PDF bytes.
+     * @return array|null [ width, height ] in inches.
+     */
+    protected function label_page_inches( $bytes ) {
+        if ( ! is_string( $bytes ) || 0 !== strpos( $bytes, '%PDF' ) ) {
+            return null;
+        }
+
+        // A CropBox takes precedence over the MediaBox, and a page with one is not a shape this
+        // reads correctly - so say nothing rather than something wrong.
+        if ( false !== strpos( $bytes, '/CropBox' ) ) {
+            return null;
+        }
+
+        if ( ! preg_match( '#/MediaBox\s*\[\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s*\]#', $bytes, $m ) ) {
+            return null;
+        }
+
+        $width  = (float) $m[3] - (float) $m[1];
+        $height = (float) $m[4] - (float) $m[2];
+
+        if ( $width <= 0 || $height <= 0 ) {
+            return null;
+        }
+
+        return [ round( $width / 72, 2 ), round( $height / 72, 2 ) ];
+    }
+
+    /**
+     * A fresh key for one print request.
+     *
+     * Unique per request, so clicking Print again is a reprint; computed once and reused, so a
+     * retry inside this request returns the original job instead of printing twice. CloudPrint
+     * caps the header at 128 characters.
+     *
+     * @param string $service   Print service.
+     * @param string $reference Label id, so support can tell which label a job was for.
+     * @return string
+     */
+    protected function print_job_key( $service, $reference ) {
+        return substr(
+            sprintf(
+                'shipping-desk-%s-%s-%s-%s',
+                $service,
+                substr( sha1( (string) $reference ), 0, 12 ),
+                gmdate( 'YmdHis' ),
+                wp_rand( 100, 999 )
+            ),
+            0,
+            128
+        );
+    }
+
+    /**
+     * The HTTP status a client attached to its WP_Error, or 0.
+     *
+     * @param WP_Error $error Client failure.
+     * @return int
+     */
+    protected function error_status( WP_Error $error ) {
+        $data = $error->get_error_data();
+
+        return is_array( $data ) && isset( $data['status'] ) ? (int) $data['status'] : 0;
+    }
+
+    /**
+     * What the operator is told once a job is accepted.
+     *
+     * @param string $service Print service.
+     * @return string
+     */
+    protected function print_sent_message( $service ) {
+        return 'cloudprint' === $service
+            ? __( 'Label sent to CloudPrint.', 'shipping-desk' )
+            : __( 'Label sent to PrintNode.', 'shipping-desk' );
     }
 }

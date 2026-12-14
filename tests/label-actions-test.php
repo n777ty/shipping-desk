@@ -434,6 +434,69 @@ la_check( false !== $row_at && false !== $print_at && $row_at < $print_at, 'it i
 la_check( false !== strpos( substr( $plugin_src, max( 0, $row_at - 400 ), 400 ), '<?php if ( $refunded ) : ?>' ), 'and only for a refunded order' );
 la_check( 0 === substr_count( $plugin_src, 'class="shipping-desk-reship"' ) - 1, 'Reship is still one button, still hidden while shipping data exists: this is wording, not a new way to buy' );
 
+echo "\n[one server-print path, and it names the service]\n";
+
+/*
+ * Two services now print silently, so the way a label reaches one of them must exist once. Two
+ * copies would drift, and the one that drifted would ignore the service the settings name - which
+ * is a label on the wrong printer, not a visible error.
+ */
+la_check( 1 === substr_count( $actions_src, 'function print_label_server_side(' ), 'there is one server-print path' );
+la_check( 2 === substr_count( $actions_src, '$this->print_label_server_side(' ), 'and both print actions send through it' );
+la_check( 2 === substr_count( $actions_src, '->send_print_job(' ), 'with the two PrintNode transports inside it, not in the handlers' );
+la_check(
+	false !== strpos( $actions_src, "\$_POST['server_print']" ) && false !== strpos( $actions_src, "\$_POST['print_node']" ),
+	'server_print is the flag, and print_node is still accepted for a cached script'
+);
+la_check( false !== strpos( $actions_src, 'print_service_none_message()' ), 'a forced print with no service says so instead of opening a browser popup' );
+la_check( 0 === substr_count( $actions_src, "get_option( 'shipping_desk_print_mode'" ), 'the mode is asked of the plugin, not compared inline' );
+
+// The preference order is the whole point of the fallback: CloudPrint first, PrintNode second,
+// and chosen from configuration before any request.
+la_check( 1 === substr_count( $plugin_only, "foreach ( [ 'cloudprint', 'printnode' ] as \$service )" ), 'a forced print prefers CloudPrint, then PrintNode' );
+la_check( false !== strpos( $plugin_only, 'public function print_service_for_forced_print()' ), 'through one resolver' );
+la_check( false !== strpos( $plugin_only, 'public function print_service_is_ready( $service )' ), 'and one readiness rule' );
+
+$settings_src = str_replace( "\r\n", "\n", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-settings.php' ) );
+la_check( false !== strpos( $settings_src, "[ 'browser', 'printnode', 'cloudprint' ]" ), 'the print mode can name CloudPrint' );
+
+la_check( 1 === substr_count( $js_src, 'server_print: 1' ) && 0 === substr_count( $js_src, 'print_node: 1' ), 'the bulk run posts server_print, not the old PrintNode flag' );
+la_check( 2 === substr_count( $js_src, "action: 'shipping_desk_print_status'" ), 'and asks the generic status endpoint before a run' );
+la_check( 0 === substr_count( $js_src, "action: 'shipping_desk_printnode_status'" ), 'rather than the PrintNode-only one' );
+la_check( false !== strpos( $js_src, 'function serverPrintLabel(' ), 'the status line says which service the run is using' );
+
+// A page we produced is cropped to 4x6 by us; a carrier's own URL is not, so it is fitted to the
+// media instead. Without this, a 4x7 or letter page prints with its bottom cut off.
+la_check( false !== strpos( $actions_src, "'scale_mode' => 'fit'" ), 'a carrier URL is fitted to the media rather than clipped' );
+
+// The printer's own default media can be wrong (a 4x6 printer whose queue says 4x4), so the
+// stock is stated per job rather than inherited from the profile.
+la_check(
+	false !== strpos( $actions_src, "'media_width_mm'" ) && false !== strpos( $actions_src, 'shipping_desk_cloudprint_media_mm' ),
+	'every job states its 4x6 media, so a wrong printer profile cannot clip the label'
+);
+
+// Observed on a real store: the same 4x6 label was clipped when CloudPrint fetched it by URL and
+// printed correctly when it was uploaded. So a provider with only a URL is downloaded and sent as
+// bytes, exactly like the provider whose bytes we already have.
+la_check(
+	false !== strpos( $actions_src, 'download_label_pdf( $pdf_url )' ) && false !== strpos( $actions_src, "'%PDF'" ),
+	'a label that exists only as a URL is downloaded and uploaded, not linked'
+);
+
+// A clipped label never explains itself, so a page that is not 4x6 is written on the order.
+la_check(
+	false !== strpos( $actions_src, 'label_page_inches( $bytes )' ) && false !== strpos( $actions_src, 'which is not 4 x 6' ),
+	'a page that is not 4x6 is recorded on the order, so a clipped label explains itself'
+);
+
+// The route a label took is the one thing that varies between two prints of the same label: a
+// failed download falls back to the link, and a link is what prints clipped on some printers.
+la_check(
+	false !== strpos( $actions_src, '$transport = null === $bytes' ) && false !== strpos( $actions_src, 'CloudPrint was given the link instead' ),
+	'the route a label took is recorded, so an intermittent clipped print explains itself'
+);
+
 $manifest_path = dirname( __DIR__ ) . '/tools/build-public.php';
 if ( is_file( $manifest_path ) ) {
 	$manifest = str_replace( "\r\n", "\n", (string) file_get_contents( $manifest_path ) );

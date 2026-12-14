@@ -1714,12 +1714,24 @@
             });
     }
 
+    /*
+     * How the resolving service is named in the status line. A bulk run works out which service
+     * it is using once, before the first row, and says so: ten labels landing on a printer the
+     * operator did not expect is otherwise impossible to explain after the fact.
+     */
+    function serverPrintLabel(service) {
+        if (service === 'cloudprint') return 'CloudPrint';
+        if (service === 'printnode') return 'PrintNode';
+        return '';
+    }
+
     function runBulkPrint($form, $table, rows, index, result) {
         var $status = $form.find('.shipping-desk-bulk-status');
+        var via = result.service ? ' via ' + serverPrintLabel(result.service) : '';
         if (index >= rows.length) {
             setBulkControls($form, false);
             syncSelectAll($table);
-            var message = result.printed + (result.printed === 1 ? ' label printed.' : ' labels printed.');
+            var message = result.printed + (result.printed === 1 ? ' label printed' : ' labels printed') + via + '.';
             if (result.failed) {
                 message += ' ' + result.failed + ' failed.' + (result.errors.length ? ' ' + result.errors.join(' ') : '');
             }
@@ -1733,12 +1745,12 @@
         var orderId = $row.data('order-id');
         var nonce = $row.data('nonce');
         var remoteId = $row.data('remote-id') || '';
-        $status.text((result.prefix || '') + 'Printing label ' + (index + 1) + ' of ' + rows.length + ' for Order #' + orderId + '...');
+        $status.text((result.prefix || '') + 'Printing label ' + (index + 1) + ' of ' + rows.length + ' for Order #' + orderId + via + '...');
         $.post(ShippingDesk.ajaxurl, {
             action: 'shipping_desk_print_label',
             order_id: orderId,
             remote_id: remoteId,
-            print_node: 1,
+            server_print: 1,
             _wpnonce: nonce
         })
             .done(function () {
@@ -1793,18 +1805,18 @@
             return;
         }
         if (action === 'bulk-print') {
-            $status.text('Verifying PrintNode configuration...');
+            $status.text('Checking server printing...');
 
-            // Check PrintNode config on the server
+            // Ask the server which service will print, once, before the first row. The answer is
+            // shown in the status line: a bulk run that silently changes printer is worse than
+            // one that says which printer it is using.
             $.post(ShippingDesk.ajaxurl, {
-                action: 'shipping_desk_printnode_status'
+                action: 'shipping_desk_print_status'
             }, function (statusResp) {
-                if (!statusResp || !statusResp.success) {
-                    $status.text('PrintNode must be configured (API key and printer) - visit Print Settings.');
-                    return;
-                }
-                if (!statusResp.data || !statusResp.data.configured) {
-                    $status.text(statusResp.data.message || 'PrintNode must be configured (API key and printer) - visit Print Settings.');
+                var data = (statusResp && statusResp.success && statusResp.data) ? statusResp.data : {};
+
+                if (!data.configured) {
+                    $status.text(data.message || 'Server printing is not configured - visit Print Settings.');
                     return;
                 }
 
@@ -1812,7 +1824,8 @@
                 runBulkPrint($form, $table, $selected.toArray(), 0, {
                     printed: 0,
                     failed: 0,
-                    errors: []
+                    errors: [],
+                    service: data.service || ''
                 });
             });
             return;
@@ -1821,18 +1834,22 @@
             return;
         }
         var printAfter = (action === 'bulk-buy-print');
+        // Which service the run will print through, filled in by the check below.
+        var printService = '';
 
-        // Buy + Print needs PrintNode, otherwise there is no way to print
+        // Buy + Print needs a server printer, otherwise there is no way to print
         // server-side. Fail early rather than booking labels we cannot print.
         if (printAfter) {
-            $status.text('Verifying PrintNode configuration...');
-            $.post(ShippingDesk.ajaxurl, { action: 'shipping_desk_printnode_status' }, function (statusResp) {
-                if (!statusResp || !statusResp.success || !statusResp.data || !statusResp.data.configured) {
-                    $status.text((statusResp && statusResp.data && statusResp.data.message)
-                        ? statusResp.data.message
-                        : 'PrintNode must be configured (API key and printer) - visit Print Settings.');
+            $status.text('Checking server printing...');
+            $.post(ShippingDesk.ajaxurl, { action: 'shipping_desk_print_status' }, function (statusResp) {
+                var data = (statusResp && statusResp.success && statusResp.data) ? statusResp.data : {};
+
+                if (!data.configured) {
+                    $status.text((data.message || 'Server printing is not configured.') + ' No labels were bought.');
                     return;
                 }
+
+                printService = data.service || '';
                 startBulkBuy();
             });
             return;
@@ -1943,7 +1960,8 @@
                     printed: 0,
                     failed: 0,
                     errors: [],
-                    prefix: message + ' '
+                    prefix: message + ' ',
+                    service: printService
                 });
             }
         }

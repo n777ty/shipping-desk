@@ -40,6 +40,9 @@ class Shipping_Desk_Plugin {
     /** @var Shipping_Desk_PrintNode_Client|null */
     protected $_printnode_client = null;
 
+    /** @var Shipping_Desk_CloudPrint_Client|null */
+    protected $_cloudprint_client = null;
+
     /** @var Shipping_Desk_Settings|null */
     protected $_settings = null;
 
@@ -90,7 +93,7 @@ class Shipping_Desk_Plugin {
         add_action( 'admin_post_shipping_desk_box_history_tool', [ $this, 'handle_box_history_tool' ] );
 
         // AJAX
-        foreach ( [ 'shipping_desk_get_rates', 'shipping_desk_printnode_refresh_printers', 'shipping_desk_printnode_status', 'shipping_desk_switch_provider', 'shipping_desk_dismiss_whats_new', 'shipping_desk_dismiss_easypost_reminder' ] as $action ) {
+        foreach ( [ 'shipping_desk_get_rates', 'shipping_desk_printnode_refresh_printers', 'shipping_desk_printnode_status', 'shipping_desk_print_status', 'shipping_desk_cloudprint_refresh_printers', 'shipping_desk_switch_provider', 'shipping_desk_dismiss_whats_new', 'shipping_desk_dismiss_easypost_reminder' ] as $action ) {
             add_action( 'wp_ajax_' . $action, [ $this, $action ] );
         }
 
@@ -428,6 +431,12 @@ class Shipping_Desk_Plugin {
         $print_reference = get_option( 'shipping_desk_print_reference', 'order_number' );
         $reference_text  = get_option( 'shipping_desk_print_reference_text', '' );
 
+        // CloudPrint: a credential pair and a printer UUID. Kept apart from PrintNode's own
+        // options so switching services never loses either one's credentials.
+        $cloudprint_id      = (string) get_option( 'shipping_desk_cloudprint_client_id', '' );
+        $cloudprint_secret  = (string) get_option( 'shipping_desk_cloudprint_client_secret', '' );
+        $cloudprint_printer = $this->cloudprint_printer_id();
+
         ?>
         <div class="wrap shipping-desk-settings">
             <h1><?php esc_html_e( 'Print Settings', 'shipping-desk' ); ?></h1>
@@ -442,7 +451,8 @@ class Shipping_Desk_Plugin {
                             <fieldset>
                                 <legend class="screen-reader-text"><?php esc_html_e( 'Print Mode', 'shipping-desk' ); ?></legend>
                                 <label><input type="radio" name="shipping_desk_print_mode" value="browser" <?php checked( $print_mode, 'browser' ); ?> /> <?php esc_html_e( 'Browser Print  -  open label in browser for the user to print', 'shipping-desk' ); ?></label><br />
-                                <label><input type="radio" name="shipping_desk_print_mode" value="printnode" <?php checked( $print_mode, 'printnode' ); ?> /> <?php esc_html_e( 'Server Print (PrintNode)  -  send directly to a printer', 'shipping-desk' ); ?></label>
+                                <label><input type="radio" name="shipping_desk_print_mode" value="printnode" <?php checked( $print_mode, 'printnode' ); ?> /> <?php esc_html_e( 'Server Print (PrintNode)  -  send directly to a printer', 'shipping-desk' ); ?></label><br />
+                                <label><input type="radio" name="shipping_desk_print_mode" value="cloudprint" <?php checked( $print_mode, 'cloudprint' ); ?> /> <?php esc_html_e( 'Server Print (CloudPrint)  -  send directly to a printer', 'shipping-desk' ); ?></label>
                             </fieldset>
                         </td>
                     </tr>
@@ -486,6 +496,67 @@ class Shipping_Desk_Plugin {
                     </tr>
                 </table>
 
+                <hr />
+
+                <h2><?php esc_html_e( 'CloudPrint (server printing)', 'shipping-desk' ); ?></h2>
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th scope="row"><label for="shipping-desk-cloudprint-client-id"><?php esc_html_e( 'Client ID', 'shipping-desk' ); ?></label></th>
+                        <td><input type="text" id="shipping-desk-cloudprint-client-id" name="shipping_desk_cloudprint_client_id" class="regular-text" value="<?php echo esc_attr( $cloudprint_id ); ?>" autocomplete="off" /></td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><label for="shipping-desk-cloudprint-client-secret"><?php esc_html_e( 'Client Secret', 'shipping-desk' ); ?></label></th>
+                        <td>
+                            <?php
+                            /*
+                             * Deliberately NOT type="password". A browser offers to save any password
+                             * field it sees submitted, and autocomplete="new-password" makes that
+                             * worse rather than better - which is how this form started prompting a
+                             * password manager for what is an API secret, not a login. A text field
+                             * with the manager opt-outs is what the PrintNode key beside it has always
+                             * been, and it is the only shape no manager reacts to.
+                             */
+                            ?>
+                            <input type="text" id="shipping-desk-cloudprint-client-secret" name="shipping_desk_cloudprint_client_secret" class="regular-text shipping-desk-api-key" value="<?php echo esc_attr( $cloudprint_secret ); ?>" autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" />
+                            <p class="description"><?php esc_html_e( 'Shown in clear text, like the PrintNode key, so the browser does not offer to remember it as a password.', 'shipping-desk' ); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><?php esc_html_e( 'Printers', 'shipping-desk' ); ?></th>
+                        <td>
+                            <?php
+                            /*
+                             * WordPress saves what the group posts and nulls what it does not.
+                             * When the printer list cannot be read this time - a bad credential,
+                             * a CloudPrint outage - no radio exists, and saving the credentials
+                             * would silently clear a printer that was already chosen. The hidden
+                             * field carries the current selection; a checked radio posts after it
+                             * and wins, because the last value posted is the one that is stored.
+                             */
+                            ?>
+                            <input type="hidden" name="shipping_desk_cloudprint_printer_id" value="<?php echo esc_attr( $cloudprint_printer ); ?>" />
+                            <div id="shipping-desk-cloudprint-printer-list">
+                                <?php $this->render_cloudprint_printer_list( $cloudprint_printer ); ?>
+                            </div>
+                            <button type="button" id="shipping-desk-cloudprint-refresh-printers" class="shipping-desk-get-rates"><?php esc_html_e( 'Refresh Printers', 'shipping-desk' ); ?></button>
+                            <p class="description"><?php esc_html_e( 'Select the printer that will receive labels from this plugin.', 'shipping-desk' ); ?></p>
+                        </td>
+                    </tr>
+                </table>
+                <p class="description">
+                    <?php esc_html_e( 'Install the CloudPrint Agent on the computer with the printer and sign it in to this account. The client app needs the printers:read, documents:write and print_jobs:write scopes.', 'shipping-desk' ); ?>
+                    <a href="https://cloudprint.me" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'CloudPrint', 'shipping-desk' ); ?></a>
+                </p>
+                <?php if ( '' !== $cloudprint_id || '' !== $cloudprint_secret ) : ?>
+                    <p class="description">
+                        <?php
+                        echo $this->print_service_is_ready( 'cloudprint' )
+                            ? esc_html__( 'CloudPrint is ready: credentials and a printer are set.', 'shipping-desk' )
+                            : esc_html__( 'CloudPrint is not ready yet: a Client ID, a Client Secret and a printer are all needed.', 'shipping-desk' );
+                        ?>
+                    </p>
+                <?php endif; ?>
+
                 <?php submit_button(); ?>
             </form>
         </div>
@@ -509,6 +580,19 @@ class Shipping_Desk_Plugin {
                 $.post(ShippingDesk.ajaxurl, { action: 'shipping_desk_printnode_refresh_printers', _wpnonce: '<?php echo esc_js( wp_create_nonce( 'shipping_desk_printnode' ) ); ?>' }, function (resp) {
                     $btn.prop('disabled', false).text('<?php echo esc_js( __( 'Refresh Printers', 'shipping-desk' ) ); ?>');
                     if (resp && resp.success) { $('#shipping-desk-printnode-printer-list').html(resp.data.html || ''); }
+                    else { alert((resp && resp.data && resp.data.message) ? resp.data.message : '<?php echo esc_js( __( 'Error refreshing printers.', 'shipping-desk' ) ); ?>'); }
+                }).fail(function () {
+                    $btn.prop('disabled', false).text('<?php echo esc_js( __( 'Refresh Printers', 'shipping-desk' ) ); ?>');
+                    alert('<?php echo esc_js( __( 'Error refreshing printers.', 'shipping-desk' ) ); ?>');
+                });
+            });
+
+            $(document).on('click', '#shipping-desk-cloudprint-refresh-printers', function () {
+                var $btn = $(this);
+                $btn.prop('disabled', true).text('<?php echo esc_js( __( 'Loading...', 'shipping-desk' ) ); ?>');
+                $.post(ShippingDesk.ajaxurl, { action: 'shipping_desk_cloudprint_refresh_printers', _wpnonce: '<?php echo esc_js( wp_create_nonce( 'shipping_desk_cloudprint' ) ); ?>' }, function (resp) {
+                    $btn.prop('disabled', false).text('<?php echo esc_js( __( 'Refresh Printers', 'shipping-desk' ) ); ?>');
+                    if (resp && resp.success) { $('#shipping-desk-cloudprint-printer-list').html(resp.data.html || ''); }
                     else { alert((resp && resp.data && resp.data.message) ? resp.data.message : '<?php echo esc_js( __( 'Error refreshing printers.', 'shipping-desk' ) ); ?>'); }
                 }).fail(function () {
                     $btn.prop('disabled', false).text('<?php echo esc_js( __( 'Refresh Printers', 'shipping-desk' ) ); ?>');
@@ -577,14 +661,132 @@ class Shipping_Desk_Plugin {
         <?php
     }
 
+    /**
+     * Render the CloudPrint printers as a radio list, grouped by agent.
+     *
+     * Grouped for the same reason the PrintNode list is grouped by computer: a printer id means
+     * nothing to an operator without the machine it is attached to. The saved id is passed in so
+     * a refresh does not silently clear a working selection.
+     *
+     * @param string $selected_printer_id Saved printer UUID.
+     * @return void
+     */
+    protected function render_cloudprint_printer_list( $selected_printer_id = '' ) {
+        $client = $this->cloudprint();
+
+        if ( ! $client->has_credentials() ) {
+            echo '<p class="description">' . esc_html__( 'Enter the Client ID and Client Secret and save, then refresh printers.', 'shipping-desk' ) . '</p>';
+            return;
+        }
+
+        $printers = $client->get_printers();
+        if ( is_wp_error( $printers ) ) {
+            echo '<p class="description">' . esc_html( $printers->get_error_message() ) . '</p>';
+            return;
+        }
+
+        if ( empty( $printers ) || ! is_array( $printers ) ) {
+            echo '<p class="description">' . esc_html__( 'No printers found. Install the CloudPrint Agent on the computer with the printer and sign it in to this account.', 'shipping-desk' ) . '</p>';
+            return;
+        }
+
+        $agents = [];
+        foreach ( $printers as $printer ) {
+            if ( ! is_array( $printer ) || empty( $printer['printer_id'] ) ) {
+                continue;
+            }
+
+            $agent = '';
+            if ( ! empty( $printer['agent_name'] ) ) {
+                $agent = (string) $printer['agent_name'];
+            } elseif ( ! empty( $printer['agent_hostname'] ) ) {
+                $agent = (string) $printer['agent_hostname'];
+            }
+            if ( '' === $agent ) {
+                $agent = __( 'Unknown Agent', 'shipping-desk' );
+            }
+
+            $agents[ $agent ][] = $printer;
+        }
+
+        if ( empty( $agents ) ) {
+            echo '<p class="description">' . esc_html__( 'No printers found.', 'shipping-desk' ) . '</p>';
+            return;
+        }
+
+        $found = false;
+
+        ?>
+        <div class="shipping-desk-printer-list">
+            <?php foreach ( $agents as $agent_name => $group ) : ?>
+                <div class="shipping-desk-printer-agent">
+                    <strong><?php echo esc_html( $agent_name ); ?></strong>
+                    <div class="shipping-desk-printer-options" style="margin:4px 0 12px 12px;">
+                        <?php
+                        foreach ( $group as $printer ) :
+                            $printer_id   = (string) $printer['printer_id'];
+                            $printer_name = ! empty( $printer['name'] ) ? (string) $printer['name'] : __( 'Unnamed Printer', 'shipping-desk' );
+                            $status       = isset( $printer['status'] ) ? strtolower( (string) $printer['status'] ) : '';
+                            $label        = 'online' === $status ? $printer_name : sprintf( __( '%s (offline)', 'shipping-desk' ), $printer_name );
+
+                            // Only PDFs are ever sent, so a printer with no system print route
+                            // cannot do the job - which is a 409 at print time unless it is said
+                            // here first.
+                            $pdf_ok = ! isset( $printer['endpoint']['system_print_available'] ) || $printer['endpoint']['system_print_available'];
+
+                            /*
+                             * The default media is the Windows queue's own setting, and it can be
+                             * wrong: a 4x6 label printer whose queue is set to 4x4 is a clipped
+                             * label. Every job here states 4x6, so this is information - the one
+                             * thing that explains a label that came out short.
+                             */
+                            $media_profile = isset( $printer['endpoint']['default_media_profile'] ) && is_array( $printer['endpoint']['default_media_profile'] )
+                                ? $printer['endpoint']['default_media_profile']
+                                : [];
+                            $media_w       = isset( $media_profile['width_mm'] ) ? (float) $media_profile['width_mm'] : 0.0;
+                            $media_h       = isset( $media_profile['height_mm'] ) ? (float) $media_profile['height_mm'] : 0.0;
+                            $media_note    = '';
+
+                            if ( $media_w > 0 && $media_h > 0 && ( abs( 101.6 - $media_w ) > 1.0 || abs( 152.4 - $media_h ) > 1.0 ) ) {
+                                $media_note = sprintf(
+                                    /* translators: 1: media width in inches, 2: media height in inches */
+                                    __( '- default media %1$.1f x %2$.1f in, not 4 x 6 (labels ask for 4 x 6)', 'shipping-desk' ),
+                                    $media_w / 25.4,
+                                    $media_h / 25.4
+                                );
+                            }
+
+                            if ( $printer_id === (string) $selected_printer_id ) {
+                                $found = true;
+                            }
+                            ?>
+                            <label style="display:block;">
+                                <input type="radio" name="shipping_desk_cloudprint_printer_id" value="<?php echo esc_attr( $printer_id ); ?>" <?php checked( (string) $selected_printer_id, $printer_id ); ?> />
+                                <?php echo esc_html( $label ); ?><?php echo $pdf_ok ? '' : ' ' . esc_html__( '- cannot print PDFs', 'shipping-desk' ); ?><?php echo '' === $media_note ? '' : ' ' . esc_html( $media_note ); ?>
+                            </label>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+        <?php
+
+        if ( '' !== (string) $selected_printer_id && ! $found ) {
+            printf(
+                '<div class="notice notice-warning inline"><p>%s</p></div>',
+                esc_html__( 'The saved CloudPrint printer is not in this account\'s printer list. Check that the Client ID belongs to the account the agent is signed in to, then choose the printer again.', 'shipping-desk' )
+            );
+        }
+    }
+
     /* -- /Print Settings -- */
 
     public function enqueue_assets( $hook ) {
         if ( strpos( (string) $hook, 'shipping-desk' ) === false ) {
             return;
         }
-        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.10.0' );
-        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.10.0', true );
+        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.11.0' );
+        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.11.0', true );
         wp_localize_script( 'shipping-desk-admin', 'ShippingDesk', [
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'bulkNonce'   => wp_create_nonce( 'shipping_desk_bulk_buy' ),
@@ -2252,32 +2454,165 @@ class Shipping_Desk_Plugin {
         return $this->_printnode_client;
     }
 
+    /**
+     * Lazy instantiation of the CloudPrint API client.
+     *
+     * @return Shipping_Desk_CloudPrint_Client
+     */
+    public function cloudprint() {
+        if ( ! isset( $this->_cloudprint_client ) ) {
+            require_once $this->path . 'includes/class-cloudprint-client.php';
+            $this->_cloudprint_client = new Shipping_Desk_CloudPrint_Client();
+        }
+        return $this->_cloudprint_client;
+    }
+
+    /**
+     * The selected CloudPrint printer id (a UUID), or '' when none is usable.
+     *
+     * @return string
+     */
+    public function cloudprint_printer_id() {
+        return trim( (string) get_option( 'shipping_desk_cloudprint_printer_id', '' ) );
+    }
+
+    /**
+     * Whether a server print service has everything a job needs.
+     *
+     * "Configured", not "reachable": a live probe would block printing on a network call and
+     * would have to decide what an unreachable broker means, while a print that fails already
+     * reports per row. One definition, so the settings page and the pre-print check cannot
+     * disagree about whether a service is usable.
+     *
+     * @param string $service 'printnode' or 'cloudprint'.
+     * @return bool
+     */
+    public function print_service_is_ready( $service ) {
+        if ( 'printnode' === $service ) {
+            return '' !== trim( (string) get_option( 'shipping_desk_printnode_api_key', '' ) )
+                && (int) get_option( 'shipping_desk_printnode_printer_id', 0 ) > 0;
+        }
+
+        if ( 'cloudprint' === $service ) {
+            return $this->cloudprint()->has_credentials()
+                && Shipping_Desk_CloudPrint_Client::printer_id_is_valid( $this->cloudprint_printer_id() );
+        }
+
+        return false;
+    }
+
+    /**
+     * The server print service the selected mode names, or '' when printing is in the browser.
+     *
+     * An explicit mode is never second-guessed: printing on a service the operator did not choose
+     * would put a label on a different physical printer than the one they set up.
+     *
+     * @return string 'printnode', 'cloudprint' or ''.
+     */
+    public function print_service() {
+        $mode = (string) get_option( 'shipping_desk_print_mode', 'browser' );
+
+        return in_array( $mode, [ 'printnode', 'cloudprint' ], true ) ? $mode : '';
+    }
+
+    /**
+     * The service a forced server print uses - bulk Print and Buy + Print.
+     *
+     * Those run while the mode may still be Browser, because a browser popup cannot be opened per
+     * row. There is no mode to honour then, so the order is by preference: CloudPrint first, then
+     * PrintNode, then nothing. The choice is made from configuration *before* any request; a
+     * failure on the chosen service is reported, never retried on the other one - a timeout may
+     * mean the label already printed, and printing it again elsewhere is how two labels come out.
+     *
+     * @return string 'cloudprint', 'printnode' or '' when neither is configured.
+     */
+    public function print_service_for_forced_print() {
+        $mode = $this->print_service();
+        if ( '' !== $mode ) {
+            return $mode;
+        }
+
+        foreach ( [ 'cloudprint', 'printnode' ] as $service ) {
+            if ( $this->print_service_is_ready( $service ) ) {
+                return $service;
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * Why a service cannot print, in words an operator can act on.
+     *
+     * One copy of each sentence: the pre-print check and the print itself must give the same
+     * answer, or one of them will be wrong.
+     *
+     * @param string $service 'printnode' or 'cloudprint'.
+     * @return string
+     */
+    public function print_service_message( $service ) {
+        if ( 'cloudprint' === $service ) {
+            return __( 'CloudPrint is the selected print service but is not fully configured: set the Client ID, the Client Secret and a printer under Print Settings.', 'shipping-desk' );
+        }
+
+        return __( 'PrintNode is the selected print service but is not fully configured: set the API key and a printer under Print Settings.', 'shipping-desk' );
+    }
+
+    /**
+     * The message for a store with no usable server print service at all.
+     *
+     * @return string
+     */
+    public function print_service_none_message() {
+        return __( 'Server printing is not configured. Set up CloudPrint or PrintNode under Print Settings.', 'shipping-desk' );
+    }
+
     /** -- PrintNode AJAX handlers -- */
 
     /**
-     * Status endpoint so the client can verify PrintNode is configured without a per-order
-     * nonce. It still requires the manage_woocommerce capability (see require_cap() below).
+     * Whether a silent print can happen, and through which service.
+     *
+     * Called before a bulk run, so a store with no usable printer is told once instead of failing
+     * on every row. No nonce: the answer is the same for every order and reveals nothing but the
+     * service name, and the capability check still guards it.
+     *
+     * @return void
      */
-    public function shipping_desk_printnode_status() {
+    public function shipping_desk_print_status() {
         $this->require_cap();
 
-        $api_key    = get_option( 'shipping_desk_printnode_api_key', '' );
-        $printer_id = (int) get_option( 'shipping_desk_printnode_printer_id', 0 );
+        $service = $this->print_service_for_forced_print();
 
-        if ( empty( $api_key ) ) {
+        if ( '' === $service ) {
             wp_send_json_success( [
+                'service'    => '',
                 'configured' => false,
-                'message'    => __( 'PrintNode API key is not set.', 'shipping-desk' ),
-            ] );
-        }
-        if ( ! $printer_id ) {
-            wp_send_json_success( [
-                'configured' => false,
-                'message'    => __( 'PrintNode printer not selected.', 'shipping-desk' ),
+                'message'    => $this->print_service_none_message(),
             ] );
         }
 
-        wp_send_json_success( [ 'configured' => true ] );
+        if ( ! $this->print_service_is_ready( $service ) ) {
+            wp_send_json_success( [
+                'service'    => $service,
+                'configured' => false,
+                'message'    => $this->print_service_message( $service ),
+            ] );
+        }
+
+        wp_send_json_success( [
+            'service'    => $service,
+            'configured' => true,
+            'message'    => '',
+        ] );
+    }
+
+    /**
+     * The PrintNode-only name for the same answer, kept for anything that still asks it.
+     *
+     * @return void
+     */
+    public function shipping_desk_printnode_status() {
+        $this->shipping_desk_print_status();
     }
 
     public function shipping_desk_printnode_refresh_printers() {
@@ -2289,6 +2624,25 @@ class Shipping_Desk_Plugin {
         $client = $this->printnode();
         ob_start();
         $this->render_printnode_printer_list( 0 );
+        $html = ob_get_clean();
+
+        wp_send_json_success( [ 'html' => $html ] );
+    }
+
+    /**
+     * Re-read the CloudPrint printers for the settings page.
+     *
+     * The saved id is passed back in, so a refresh cannot clear a working selection: the button
+     * exists to see whether a printer has appeared, not to choose one.
+     */
+    public function shipping_desk_cloudprint_refresh_printers() {
+        $this->require_cap();
+        if ( ! check_ajax_referer( 'shipping_desk_cloudprint', '_wpnonce', false ) ) {
+            wp_send_json_error( [ 'message' => __( 'Invalid nonce.', 'shipping-desk' ) ], 400 );
+        }
+
+        ob_start();
+        $this->render_cloudprint_printer_list( $this->cloudprint_printer_id() );
         $html = ob_get_clean();
 
         wp_send_json_success( [ 'html' => $html ] );

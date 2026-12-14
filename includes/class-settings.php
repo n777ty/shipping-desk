@@ -28,6 +28,7 @@ class Shipping_Desk_Settings {
         'shipping_desk_easypost_test_api_key',
         'shipping_desk_easypost_live_api_key',
         'shipping_desk_printnode_api_key',
+        'shipping_desk_cloudprint_client_secret',
         'shipping_desk_easypost_api_key', // Legacy: copied into a slot, then unused.
     ];
 
@@ -53,6 +54,9 @@ class Shipping_Desk_Settings {
         add_action( 'admin_init', [ $this, 'maybe_normalize_provider_mode' ], 5 );
         add_action( 'added_option', [ $this, 'hold_secret_option_autoload' ] );
         add_action( 'updated_option', [ $this, 'hold_secret_option_autoload' ] );
+        // A token is issued *to* a credential pair, so replacing either half must not leave
+        // the old token cached under a name that no longer describes what it was issued for.
+        add_action( 'updated_option', [ $this, 'forget_cloudprint_token' ], 10, 2 );
     }
 
     public function register_settings() {
@@ -136,7 +140,7 @@ class Shipping_Desk_Settings {
         register_setting( 'shipping_desk_print_settings', 'shipping_desk_printnode_api_key', [ 'autoload' => false ] );
         register_setting( 'shipping_desk_print_settings', 'shipping_desk_printnode_printer_id', [ 'sanitize_callback' => 'absint' ] );
         register_setting( 'shipping_desk_print_settings', 'shipping_desk_print_mode', [ 'sanitize_callback' => function ( $value ) {
-            return in_array( $value, [ 'browser', 'printnode' ], true ) ? $value : 'browser';
+            return in_array( $value, [ 'browser', 'printnode', 'cloudprint' ], true ) ? $value : 'browser';
         } ] );
         // What prints in the carrier's reference/PO field. Order number by
         // default; the text option is only read when the custom choice is
@@ -145,6 +149,25 @@ class Shipping_Desk_Settings {
             return in_array( $value, [ 'order_number', 'customer_name', 'custom' ], true ) ? $value : 'order_number';
         } ] );
         register_setting( 'shipping_desk_print_settings', 'shipping_desk_print_reference_text', [ 'sanitize_callback' => [ $this, 'sanitize_print_reference_text' ] ] );
+
+        /*
+         * CloudPrint credentials. The client id is a public identifier and the secret is not,
+         * but both are read only on the plugin's own screens, so neither is autoloaded.
+         *
+         * The printer id is a UUID, so it is sanitised as text. absint() would store 0 for
+         * every valid value - turning a working selection into "not selected" on the next save.
+         */
+        register_setting( 'shipping_desk_print_settings', 'shipping_desk_cloudprint_client_id', [
+            'autoload'          => false,
+            'sanitize_callback' => [ $this, 'sanitize_cloudprint_client_id' ],
+        ] );
+        register_setting( 'shipping_desk_print_settings', 'shipping_desk_cloudprint_client_secret', [
+            'autoload'          => false,
+            'sanitize_callback' => [ $this, 'sanitize_cloudprint_client_secret' ],
+        ] );
+        register_setting( 'shipping_desk_print_settings', 'shipping_desk_cloudprint_printer_id', [
+            'sanitize_callback' => [ $this, 'sanitize_cloudprint_printer_id' ],
+        ] );
 
         // Each of these lives in its own settings group, because WordPress saves a *group*,
         // not a form: every option registered to the submitted group is overwritten, and
@@ -262,6 +285,84 @@ class Shipping_Desk_Settings {
         $value = trim( preg_replace( '/\s+/', ' ', (string) $value ) );
 
         return substr( $value, 0, 30 );
+    }
+
+    /**
+     * The CloudPrint client id: a public identifier, pasted from the account's API page.
+     *
+     * @param mixed $value Raw submitted value.
+     * @return string
+     */
+    public function sanitize_cloudprint_client_id( $value ) {
+        return trim( sanitize_text_field( (string) $value ) );
+    }
+
+    /**
+     * The CloudPrint client secret.
+     *
+     * Only trimmed and stripped of tags: it is used verbatim as an OAuth2 credential, so any
+     * smart quoting or entity encoding added here would turn a correct paste into a 401.
+     *
+     * @param mixed $value Raw submitted value.
+     * @return string
+     */
+    public function sanitize_cloudprint_client_secret( $value ) {
+        return trim( sanitize_text_field( (string) $value ) );
+    }
+
+    /**
+     * The selected CloudPrint printer: a UUID, or '' when nothing usable was submitted.
+     *
+     * An id that is not a UUID cannot be printed to, so storing it would only move the failure
+     * from the settings page to the print button. '' means "nothing selected", which is what
+     * the readiness check and the page both say.
+     *
+     * @param mixed $value Raw submitted value.
+     * @return string
+     */
+    public function sanitize_cloudprint_printer_id( $value ) {
+        $value = strtolower( trim( sanitize_text_field( (string) $value ) ) );
+
+        if ( '' === $value ) {
+            return '';
+        }
+
+        require_once __DIR__ . '/class-cloudprint-client.php';
+
+        return Shipping_Desk_CloudPrint_Client::printer_id_is_valid( $value ) ? $value : '';
+    }
+
+    /**
+     * Drop cached CloudPrint tokens when the credentials they were issued for change.
+     *
+     * `updated_option` gives the value that was replaced, which is the pair the live token was
+     * issued to. Deleting only the new pair's key would leave a working token for a secret that
+     * is no longer configured sitting in the options table until it expires - unreachable, but
+     * still a credential on disk.
+     *
+     * @param string $option    Option name.
+     * @param mixed  $old_value Value before the update.
+     * @return void
+     */
+    public function forget_cloudprint_token( $option, $old_value = null ) {
+        $option = (string) $option;
+
+        if ( ! in_array( $option, [ 'shipping_desk_cloudprint_client_id', 'shipping_desk_cloudprint_client_secret' ], true ) ) {
+            return;
+        }
+
+        require_once __DIR__ . '/class-cloudprint-client.php';
+
+        $id     = (string) get_option( 'shipping_desk_cloudprint_client_id', '' );
+        $secret = (string) get_option( 'shipping_desk_cloudprint_client_secret', '' );
+
+        $old_id     = 'shipping_desk_cloudprint_client_id' === $option ? (string) $old_value : $id;
+        $old_secret = 'shipping_desk_cloudprint_client_secret' === $option ? (string) $old_value : $secret;
+
+        foreach ( [ [ $id, $secret ], [ $old_id, $old_secret ] ] as $pair ) {
+            $client = new Shipping_Desk_CloudPrint_Client( $pair[0], $pair[1] );
+            $client->forget_token();
+        }
     }
 
     /**

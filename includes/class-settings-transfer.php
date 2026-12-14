@@ -41,15 +41,17 @@ class Shipping_Desk_Settings_Transfer {
         $boxes        = get_option( 'shipping_desk_boxes', [] );
 
         $settings = [
-            'provider'             => $this->plugin->provider(),
-            'shippo_mode'          => $this->plugin->shippo_mode(),
-            'easypost_mode'        => $this->plugin->easypost_mode(),
-            'from_address'         => get_option( 'shipping_desk_from_address', [] ),
-            'boxes'                => is_array( $boxes ) ? array_values( $boxes ) : [],
-            'print_mode'           => (string) get_option( 'shipping_desk_print_mode', 'browser' ),
-            'print_reference'      => (string) get_option( 'shipping_desk_print_reference', 'order_number' ),
-            'print_reference_text' => (string) get_option( 'shipping_desk_print_reference_text', '' ),
-            'printnode_printer_id' => (int) get_option( 'shipping_desk_printnode_printer_id', 0 ),
+            'provider'              => $this->plugin->provider(),
+            'shippo_mode'           => $this->plugin->shippo_mode(),
+            'easypost_mode'         => $this->plugin->easypost_mode(),
+            'from_address'          => get_option( 'shipping_desk_from_address', [] ),
+            'boxes'                 => is_array( $boxes ) ? array_values( $boxes ) : [],
+            'print_mode'            => (string) get_option( 'shipping_desk_print_mode', 'browser' ),
+            'print_reference'       => (string) get_option( 'shipping_desk_print_reference', 'order_number' ),
+            'print_reference_text'  => (string) get_option( 'shipping_desk_print_reference_text', '' ),
+            'printnode_printer_id'  => (int) get_option( 'shipping_desk_printnode_printer_id', 0 ),
+            'cloudprint_client_id'  => (string) get_option( 'shipping_desk_cloudprint_client_id', '' ),
+            'cloudprint_printer_id' => (string) get_option( 'shipping_desk_cloudprint_printer_id', '' ),
         ];
 
         // API keys are the one thing a settings file must not leak by accident: a file pasted
@@ -59,12 +61,13 @@ class Shipping_Desk_Settings_Transfer {
             $settings = array_merge(
                 $settings,
                 [
-                    'api_key'               => (string) get_option( 'shipping_desk_veeqo_api_key', '' ),
-                    'shippo_test_api_key'   => (string) get_option( 'shipping_desk_shippo_test_api_key', '' ),
-                    'shippo_live_api_key'   => (string) get_option( 'shipping_desk_shippo_live_api_key', '' ),
-                    'easypost_test_api_key' => (string) get_option( 'shipping_desk_easypost_test_api_key', '' ),
-                    'easypost_live_api_key' => (string) get_option( 'shipping_desk_easypost_live_api_key', '' ),
-                    'printnode_api_key'     => (string) get_option( 'shipping_desk_printnode_api_key', '' ),
+                    'api_key'                  => (string) get_option( 'shipping_desk_veeqo_api_key', '' ),
+                    'shippo_test_api_key'      => (string) get_option( 'shipping_desk_shippo_test_api_key', '' ),
+                    'shippo_live_api_key'      => (string) get_option( 'shipping_desk_shippo_live_api_key', '' ),
+                    'easypost_test_api_key'    => (string) get_option( 'shipping_desk_easypost_test_api_key', '' ),
+                    'easypost_live_api_key'    => (string) get_option( 'shipping_desk_easypost_live_api_key', '' ),
+                    'printnode_api_key'        => (string) get_option( 'shipping_desk_printnode_api_key', '' ),
+                    'cloudprint_client_secret' => (string) get_option( 'shipping_desk_cloudprint_client_secret', '' ),
                 ]
             );
         }
@@ -182,7 +185,7 @@ class Shipping_Desk_Settings_Transfer {
         }
 
         if ( isset( $settings['print_mode'] ) ) {
-            $mode = in_array( $settings['print_mode'], [ 'browser', 'printnode' ], true ) ? $settings['print_mode'] : 'browser';
+            $mode = in_array( $settings['print_mode'], [ 'browser', 'printnode', 'cloudprint' ], true ) ? $settings['print_mode'] : 'browser';
             update_option( 'shipping_desk_print_mode', $mode );
             $imported[] = 'print_mode';
         }
@@ -208,6 +211,24 @@ class Shipping_Desk_Settings_Transfer {
         if ( isset( $settings['printnode_printer_id'] ) ) {
             update_option( 'shipping_desk_printnode_printer_id', absint( $settings['printnode_printer_id'] ) );
             $imported[] = 'printnode_printer_id';
+        }
+
+        // Through the same sanitisers the form uses: an imported file is untrusted input, and a
+        // printer id that is not a UUID must land as '' rather than as a selection that cannot
+        // print.
+        if ( isset( $settings['cloudprint_client_id'] ) ) {
+            update_option( 'shipping_desk_cloudprint_client_id', $this->plugin->settings()->sanitize_cloudprint_client_id( $settings['cloudprint_client_id'] ) );
+            $imported[] = 'cloudprint_client_id';
+        }
+
+        if ( isset( $settings['cloudprint_client_secret'] ) ) {
+            update_option( 'shipping_desk_cloudprint_client_secret', $this->plugin->settings()->sanitize_cloudprint_client_secret( $settings['cloudprint_client_secret'] ) );
+            $imported[] = 'cloudprint_client_secret';
+        }
+
+        if ( isset( $settings['cloudprint_printer_id'] ) ) {
+            update_option( 'shipping_desk_cloudprint_printer_id', $this->plugin->settings()->sanitize_cloudprint_printer_id( $settings['cloudprint_printer_id'] ) );
+            $imported[] = 'cloudprint_printer_id';
         }
 
         set_transient( 'shipping_desk_import_notice', $imported, 60 );
