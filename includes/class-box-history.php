@@ -31,7 +31,7 @@ class Shipping_Desk_Box_History {
      * normal request costs one autoloaded option read. Raise it when the CREATE TABLE below
      * changes; dbDelta then adds what is missing.
      */
-    const DB_VERSION = '1';
+    const DB_VERSION = '2';
 
     /** Option holding the schema version that is actually installed. */
     const DB_VERSION_OPTION = 'shipping_desk_box_history_db_version';
@@ -598,6 +598,7 @@ class Shipping_Desk_Box_History {
   box_label varchar(190) NOT NULL DEFAULT '',
   box_index smallint(5) unsigned NOT NULL DEFAULT 0,
   usage_count int(10) unsigned NOT NULL DEFAULT 1,
+  weight_extra_oz decimal(8,3) NOT NULL DEFAULT 0,
   first_used datetime NOT NULL,
   last_used datetime NOT NULL,
   PRIMARY KEY  (id),
@@ -716,7 +717,7 @@ class Shipping_Desk_Box_History {
      *
      * @param array  $box              Dimensions the browser sent.
      * @param string $posted_signature The option's data-box-key, when it sent one.
-     * @return array{hash:string,label:string,index:int}|array Empty when no saved box matches.
+     * @return array{hash:string,label:string,weight:float,index:int}|array Empty when no saved box matches.
      */
     public function resolve_saved_box( array $box, $posted_signature = '' ) {
         $boxes = get_option( 'shipping_desk_boxes', [] );
@@ -742,9 +743,10 @@ class Shipping_Desk_Box_History {
 
             if ( '' !== $posted_signature && $signature === $posted_signature ) {
                 return [
-                    'hash'  => $signature,
-                    'label' => self::box_label( $saved, $index ),
-                    'index' => $index,
+                    'hash'   => $signature,
+                    'label'  => self::box_label( $saved, $index ),
+                    'weight' => (float) ( isset( $saved['weight'] ) ? $saved['weight'] : 0 ),
+                    'index'  => $index,
                 ];
             }
 
@@ -762,9 +764,10 @@ class Shipping_Desk_Box_History {
         $index = $matches[0];
 
         return [
-            'hash'  => self::box_signature( $boxes[ $index ] ),
-            'label' => self::box_label( $boxes[ $index ], $index ),
-            'index' => $index,
+            'hash'   => self::box_signature( $boxes[ $index ] ),
+            'label'  => self::box_label( $boxes[ $index ], $index ),
+            'weight' => (float) ( isset( $boxes[ $index ]['weight'] ) ? $boxes[ $index ]['weight'] : 0 ),
+            'index'  => $index,
         ];
     }
 
@@ -870,9 +873,102 @@ class Shipping_Desk_Box_History {
             }
         }
 
+        // The weight the operator typed over the calculation, kept on the row just counted:
+        // packaging rather than a property of the items, so it belongs to the combination.
+        if ( $stored ) {
+            $this->record_weight_extra( $order, $resolved );
+        }
+
         $this->write_order_meta( $order, $combo['hash'], $box_label );
 
         return $stored;
+    }
+
+    /**
+     * Remember the weight the operator typed over the calculated total, if any.
+     *
+     * The gap between what the parcel weighs and what the items plus the box tare add up to is
+     * packaging: paper, bubble wrap, filler. That is a property of the *combination* rather than
+     * of one order, so it is stored on the (combination, box) row and offered back next time those
+     * items are shipped.
+     *
+     * Only a non-zero gap is written, so a shipment with no override never erases what an earlier
+     * one taught. The statement is a SET rather than an increment, which makes it idempotent: the
+     * backfill can seed the same rows again without inflating anything.
+     *
+     * @param mixed $order    Order that was just shipped.
+     * @param array $resolved Box as resolve_saved_box() returns it.
+     * @return bool Whether an override was recorded.
+     */
+    public function record_weight_extra( $order, array $resolved ) {
+        if ( ! $this->enabled() ) {
+            return false;
+        }
+
+        $box_hash = isset( $resolved['hash'] ) ? (string) $resolved['hash'] : '';
+        $extra    = $this->weight_extra_for( $order, $resolved );
+
+        if ( '' === $box_hash || 0.0 === $extra ) {
+            return false;
+        }
+
+        $combo = $this->combo_for_order( $order );
+
+        if ( empty( $combo['hash'] ) ) {
+            return false;
+        }
+
+        global $wpdb;
+
+        if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) ) {
+            return false;
+        }
+
+        $statement = $wpdb->prepare(
+            'UPDATE ' . self::table_name() . ' SET weight_extra_oz = %f WHERE combo_hash = %s AND box_hash = %s',
+            $extra,
+            $combo['hash'],
+            $box_hash
+        );
+
+        return is_string( $statement ) && '' !== $statement && false !== $this->quiet_query( $statement );
+    }
+
+    /**
+     * The typed-over weight for one order, in ounces: recorded total minus (items + tare).
+     *
+     * Both sides are rounded to two decimals first. The weight field is edited to two decimals,
+     * and the browser's "no override" value is items-rounded-to-two plus the tare, so comparing
+     * the raw floats would record a ±0.005 residue as an override on every single purchase.
+     *
+     * @param mixed $order    Order that was shipped.
+     * @param array $resolved Box as resolve_saved_box() returns it.
+     * @return float 0.0 when there was nothing to compare.
+     */
+    protected function weight_extra_for( $order, array $resolved ) {
+        if ( ! is_object( $order ) || ! method_exists( $order, 'get_meta' ) ) {
+            return 0.0;
+        }
+
+        if ( ! class_exists( 'Shipping_Desk_Helpers' ) || ! isset( $resolved['weight'] ) ) {
+            return 0.0;
+        }
+
+        $keys  = Shipping_Desk_Helpers::meta_keys();
+        $total = isset( $keys['final_weight'] ) ? (float) $order->get_meta( $keys['final_weight'] ) : 0.0;
+
+        if ( $total <= 0 ) {
+            return 0.0;
+        }
+
+        $items = (float) Shipping_Desk_Helpers::get_order_items_weight_oz( $order );
+
+        if ( $items <= 0 ) {
+            // Nothing to attribute a difference to: a weightless parcel is not a parcel.
+            return 0.0;
+        }
+
+        return round( $total - round( $items + (float) $resolved['weight'], 2 ), 2 );
     }
 
     /**
@@ -1068,6 +1164,7 @@ class Shipping_Desk_Box_History {
                     'name'      => $match['name'],
                     'box'       => $match['box'],
                     'count'     => isset( $row['usage_count'] ) ? (int) $row['usage_count'] : 0,
+                    'extra'     => isset( $row['weight_extra_oz'] ) ? (float) $row['weight_extra_oz'] : 0.0,
                     'last_used' => isset( $row['last_used'] ) ? (string) $row['last_used'] : '',
                 ];
 
@@ -1105,7 +1202,7 @@ class Shipping_Desk_Box_History {
 
         $placeholders = implode( ',', array_fill( 0, count( $hashes ), '%s' ) );
 
-        $sql = 'SELECT combo_hash, box_hash, box_label, usage_count, last_used'
+        $sql = 'SELECT combo_hash, box_hash, box_label, usage_count, weight_extra_oz, last_used'
             . ' FROM ' . self::table_name()
             . ' WHERE combo_hash IN (' . $placeholders . ')'
             . ' ORDER BY combo_hash ASC, usage_count DESC, last_used DESC, box_hash ASC';

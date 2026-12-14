@@ -24,10 +24,11 @@ bulk buy with per-order results: one failed label never takes a batch down.
 
 **Box suggestions** — the box a label was bought with is remembered against the exact
 combination of items and quantities on that order. A later order with the same items opens
-with that box already chosen, its tare already added to the weight, and a line saying how
-many past orders it is based on. It is a suggestion, not a rule: changing the box is one
-click and removes the line, a one-off "Manual..." box is never remembered, and a box you
-later delete or re-size stops being suggested rather than being guessed at.
+with that box already chosen, its tare already added to the weight, plus any packaging weight
+the operator typed over the calculation last time, and a line saying how many past orders it is
+based on. It is a suggestion, not a rule: changing the box is one click and removes the line, a
+one-off "Manual..." box is never remembered, and a box you later delete or re-size stops being
+suggested rather than being guessed at.
 
 **Printing** — browser printing or silent server-side printing through
 [PrintNode](https://www.printnode.com/). The reference printed in the carrier's

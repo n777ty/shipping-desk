@@ -245,7 +245,7 @@ class Bh_Item {
 	public function get_product() { return $this->product; }
 }
 
-class Bh_Order {
+class Bh_Order extends WC_Order {
 	public $id;
 	public $items;
 	public $meta  = array();
@@ -493,7 +493,7 @@ $result  = $history->install();
 
 bh_check( true === $result['ok'], 'a first install creates the table' );
 bh_same( '', $result['error'], 'and reports no error' );
-bh_same( '1', get_option( Shipping_Desk_Box_History::DB_VERSION_OPTION ), 'the schema version is recorded' );
+bh_same( Shipping_Desk_Box_History::DB_VERSION, get_option( Shipping_Desk_Box_History::DB_VERSION_OPTION ), 'the schema version is recorded' );
 
 $sql = isset( $GLOBALS['bh_delta'][0] ) ? $GLOBALS['bh_delta'][0] : '';
 bh_check( false !== strpos( $sql, 'CREATE TABLE wp_shipping_desk_box_history' ), 'dbDelta is given the prefixed table' );
@@ -502,6 +502,8 @@ bh_check( false !== strpos( $sql, 'KEY combo_usage (combo_hash,usage_count)' ), 
 bh_check( false !== strpos( $sql, 'PRIMARY KEY  (id)' ), 'in the two-space layout dbDelta needs to notice changes' );
 bh_check( false !== strpos( $sql, 'combo_signature text NOT NULL' ), 'the readable signature is stored beside the hash' );
 bh_check( false !== strpos( $sql, 'box_label varchar(190)' ), 'and the box as it was named, for support' );
+bh_check( false !== strpos( $sql, 'weight_extra_oz decimal(8,3)' ), 'and the packaging weight the operator typed over the calculation' );
+bh_same( '2', Shipping_Desk_Box_History::DB_VERSION, 'the schema version moved, so dbDelta adds the column to existing installs' );
 
 $GLOBALS['bh_delta'] = array();
 bh_check( true === $history->maybe_install(), 'a later request answers "installed" from the option' );
@@ -563,6 +565,38 @@ bh_same( 'Medium (12 x 10 x 6 in, 4 oz)', $order->meta[ $meta['box_key'] ], 'the
 bh_same( $combo['hash'], $order->meta[ $meta['box_combo'] ], 'and which combination it was used for' );
 bh_same( 1, $order->saves, 'once, in one save' );
 
+/* -- The weight typed over the calculation --------------------------------- */
+
+bh_same( 4.0, $box['weight'], 'the resolved box carries its tare, so a weight difference can be attributed' );
+
+$weighted = new Bh_Order( 205, array( new Bh_Item( 12, 0, 2, new Bh_Product( 12, array(), '3' ) ) ) ); // 6 oz of items.
+$weighted->meta[ $meta['final_weight'] ] = 10.5;
+
+$GLOBALS['wpdb']->queries = array();
+$history->record_use( $weighted, $box );
+bh_check(
+	false !== strpos( implode( "\n", $GLOBALS['wpdb']->queries ), 'weight_extra_oz = 0.5 WHERE' ),
+	'the difference from items plus tare is stored, not the total'
+);
+
+$exact = new Bh_Order( 206, array( new Bh_Item( 12, 0, 2, new Bh_Product( 12, array(), '3' ) ) ) );
+$exact->meta[ $meta['final_weight'] ] = 10.0;
+$GLOBALS['wpdb']->queries = array();
+$history->record_use( $exact, $box );
+bh_check(
+	false === strpos( implode( "\n", $GLOBALS['wpdb']->queries ), 'weight_extra_oz =' ),
+	'a purchase with no override leaves the stored packaging weight alone'
+);
+
+$residue = new Bh_Order( 207, array( new Bh_Item( 12, 0, 1, new Bh_Product( 12, array(), '2.3456' ) ) ) );
+$residue->meta[ $meta['final_weight'] ] = 6.35; // round( 2.3456 + 4, 2 ): exactly what the browser sends when nothing is typed.
+$GLOBALS['wpdb']->queries = array();
+$history->record_use( $residue, $box );
+bh_check(
+	false === strpos( implode( "\n", $GLOBALS['wpdb']->queries ), 'weight_extra_oz =' ),
+	'and a second-decimal rounding residue is not mistaken for an override'
+);
+
 $before = count( $GLOBALS['wpdb']->queries );
 bh_check( false === $history->record_use( $order, array() ), 'an unresolvable box is never recorded' );
 bh_same( $before, count( $GLOBALS['wpdb']->queries ), 'and costs no query' );
@@ -602,7 +636,7 @@ $deleted = hash( 'sha256', 'a box that is no longer saved' );
 
 $GLOBALS['bh_rows'] = array(
 	array( 'combo_hash' => $hash, 'box_hash' => $deleted, 'box_label' => 'Gone', 'usage_count' => 40, 'last_used' => '2026-12-10 09:00:00' ),
-	array( 'combo_hash' => $hash, 'box_hash' => $medium, 'box_label' => 'Medium', 'usage_count' => 9, 'last_used' => '2026-12-09 09:00:00' ),
+	array( 'combo_hash' => $hash, 'box_hash' => $medium, 'box_label' => 'Medium', 'usage_count' => 9, 'weight_extra_oz' => 0.5, 'last_used' => '2026-12-09 09:00:00' ),
 	array( 'combo_hash' => $hash, 'box_hash' => $small, 'box_label' => 'Small', 'usage_count' => 2, 'last_used' => '2026-12-11 09:00:00' ),
 );
 
@@ -620,6 +654,7 @@ bh_check( isset( $suggestions[301] ), 'the order with history gets a suggestion'
 bh_same( 1, $suggestions[301]['index'], 'the most used box that is still saved, not the deleted one' );
 bh_same( 'Medium', $suggestions[301]['name'], 'named as the store names it' );
 bh_same( 9, $suggestions[301]['count'], 'with the count, so the operator can weigh it' );
+bh_same( 0.5, $suggestions[301]['extra'], 'and the packaging weight those purchases needed' );
 bh_same( 4.0, $suggestions[301]['box']['weight'], 'and the dimensions, so the tare can be added without another lookup' );
 bh_same( $suggestions[301], $suggestions[302], 'two orders with the same combination share one answer' );
 bh_check( ! isset( $suggestions[303] ), 'an order with no history gets nothing, not a guess' );
@@ -770,6 +805,14 @@ bh_check( false !== strpos( $screen, 'Suggested by %s past order' ), 'the line s
 bh_check(
 	false !== strpos( $screen, 'number_format( $initial_weight' ),
 	'the weight field starts at items plus the box tare, exactly as a hand-picked box would'
+);
+bh_check(
+	false !== strpos( $screen, '$initial_weight = $items_weight + $box_tare + $weight_extra;' ),
+	'plus the packaging weight the same items needed last time'
+);
+bh_check(
+	false !== strpos( $screen, 'plus the packaging these items needed last time' ),
+	'and its tooltip says where that number came from'
 );
 bh_check( false !== strpos( $screen, 'if ( $has_label ) {' ) && false !== strpos( $screen, '$suggestion = null;' ), 'a labelled order is not offered a box' );
 bh_check( false !== strpos( $css, '.shipping-desk-table .shipping-desk-box-suggestion {' ), 'the hint is styled where the air hint is' );

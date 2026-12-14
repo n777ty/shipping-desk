@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,11 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode.
 
 == Changelog ==
+
+= 1.10.0 =
+* New: the weight field is remembered as well as the box. When the operator types the actual weight over items-plus-box - the paper and bubble wrap a parcel really needs - that difference is stored against the same item combination and offered back next time those items are shipped, added on top of the items and the box tare.
+* New: only a typed-over weight is remembered, and only the last one, so a shipment with no override never erases what an earlier one taught. Changing the box recalculates from the items and the new tare, which drops the packaging figure, because that is a fresh decision.
+* Note: a difference smaller than a hundredth of an ounce counts as no override. The browser's calculated total rounds to two decimals, and that residue is not packaging.
 
 = 1.9.0 =
 * New: box suggestions. The box a label was bought with is remembered against the exact combination of items and quantities on that order, so a later order with the same items opens with that box already chosen - with its tare already added to the weight - and a line saying how many past orders it is based on.

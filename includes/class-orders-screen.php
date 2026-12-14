@@ -321,7 +321,18 @@ class Shipping_Desk_Orders_Screen {
 
         $suggested_index = null !== $suggestion ? (string) $suggestion['index'] : '';
         $box_tare        = null !== $suggestion ? (float) $suggestion['box']['weight'] : 0.0;
-        $initial_weight  = $items_weight + $box_tare;
+
+        /*
+         * Packaging weight the operator typed over the calculation the last time these items went
+         * out; zero when they never did. Added on top of items + this box's tare, so the field
+         * starts where the parcel actually ended up rather than where the catalogue says it should.
+         */
+        $weight_extra = ( null !== $suggestion && isset( $suggestion['extra'] ) ) ? (float) $suggestion['extra'] : 0.0;
+        $initial_weight = $items_weight + $box_tare + $weight_extra;
+
+        $weight_title = 0.0 !== $weight_extra
+            ? __( 'Items, plus this box, plus the packaging these items needed last time. Edit to override.', 'shipping-desk' )
+            : __( 'Calculated from items and box weight; edit to override', 'shipping-desk' );
 
         // Services that are priced into the rate. Shippo and EasyPost both price
         // signature confirmation at quote time (EasyPost through shipment
@@ -436,7 +447,7 @@ class Shipping_Desk_Orders_Screen {
                         </div>
                         <div class="shipping-desk-box-weight-row">
                             <label class="shipping-desk-weight-label" for="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>"><?php esc_html_e( 'Weight', 'shipping-desk' ); ?></label>
-                            <input type="number" step="0.01" min="0" id="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>" class="shipping-desk-total-weight" value="<?php echo esc_attr( number_format( $initial_weight, 2, '.', '' ) ); ?>" title="<?php esc_attr_e( 'Calculated from items and box weight; edit to override', 'shipping-desk' ); ?>" />
+                            <input type="number" step="0.01" min="0" id="shipping-desk-weight-<?php echo esc_attr( $order_id ); ?>" class="shipping-desk-total-weight" value="<?php echo esc_attr( number_format( $initial_weight, 2, '.', '' ) ); ?>" title="<?php echo esc_attr( $weight_title ); ?>" />
                         </div>
                     </td>
                     <td class="shipping-desk-services-column">
