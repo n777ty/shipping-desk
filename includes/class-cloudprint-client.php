@@ -487,6 +487,13 @@ class Shipping_Desk_CloudPrint_Client {
 			return new WP_Error( 'cloudprint_empty_document', __( 'There was no label file to send to CloudPrint.', 'shipping-desk' ) );
 		}
 
+		/*
+		 * What is uploaded has to pass CloudPrint's document inspection, and one carrier's label
+		 * does not - see prepare_document(). A document that needs no change is sent byte for
+		 * byte, so this is not a re-encoding step.
+		 */
+		list( $bytes ) = $this->prepare_document( $bytes );
+
 		return $this->create_job(
 			self::BASE64_PATH,
 			[
@@ -497,6 +504,105 @@ class Shipping_Desk_CloudPrint_Client {
 			$printer_id,
 			$options
 		);
+	}
+
+	/**
+	 * The bytes to upload, with a name tree CloudPrint's inspection refuses removed.
+	 *
+	 * CloudPrint inspects every document before a job exists and answers **422** - "the document
+	 * did not pass security checks" - for malware, a malformed or encrypted structure, active
+	 * content, embedded files and unsafe page dimensions.
+	 *
+	 * EasyPost's USPS labels are drawn by FPDF and their catalog carries an *empty* embedded-files
+	 * name tree:
+	 *
+	 *     /Names << /EmbeddedFiles << /Names [ ] >> >>
+	 *
+	 * Nothing was attached - the tree has no entries - but to an inspector looking for embedded
+	 * files it is indistinguishable from one that holds them, and the label is refused. That is
+	 * why every USPS label from EasyPost was refused while UPS labels printed: UPS labels are
+	 * ReportLab's and carry no name tree at all.
+	 *
+	 * Only that empty tree is removed, and only when the document holds no actual attachment: a
+	 * document with a `/Filespec` or an `/EmbeddedFile` stream is sent untouched, because removing
+	 * a file the carrier really attached would be a worse answer than a refused print. The
+	 * replacement is the same length as what it replaces, so every cross-reference offset stays
+	 * correct - no rebuild, no re-encoding, and nothing of the page or its ink is touched.
+	 *
+	 * @param string $bytes PDF bytes.
+	 * @return array [ bytes, changed? ]
+	 */
+	protected function prepare_document( $bytes ) {
+		$bytes = (string) $bytes;
+
+		if ( 0 !== strpos( $bytes, '%PDF' ) || false === strpos( $bytes, '/EmbeddedFiles' ) ) {
+			return [ $bytes, false ];
+		}
+
+		// A real attachment is content, and this is not the place to decide to drop it.
+		if ( false !== strpos( $bytes, '/Filespec' ) || preg_match( '#/Type\s*/EmbeddedFile\b#', $bytes ) ) {
+			return [ $bytes, false ];
+		}
+
+		$patterns = [
+			// The tree, together with the /Names dictionary that held nothing else. An empty
+			// /Names left behind would be a second thing for an inspector to look at.
+			'#/Names\s*<<\s*/EmbeddedFiles\s*<<\s*(?:/Names\s*\[\s*\]|/Kids\s*\[\s*\])\s*>>\s*>>#',
+			// Just the entry, when /Names also holds a tree that does matter.
+			'#/EmbeddedFiles\s*<<\s*(?:/Names\s*\[\s*\]|/Kids\s*\[\s*\])\s*>>#',
+		];
+
+		foreach ( $patterns as $pattern ) {
+			if ( ! preg_match( $pattern, $bytes, $match, PREG_OFFSET_CAPTURE ) ) {
+				continue;
+			}
+
+			$found    = $match[0][0];
+			$prepared = substr( $bytes, 0, $match[0][1] )
+				. str_repeat( ' ', strlen( $found ) )
+				. substr( $bytes, $match[0][1] + strlen( $found ) );
+
+			if ( $this->document_is_intact( $bytes, $prepared ) ) {
+				return [ $prepared, true ];
+			}
+		}
+
+		return [ $bytes, false ];
+	}
+
+	/**
+	 * Whether an in-place edit left the file's structure exactly as it was.
+	 *
+	 * Every entry in a cross-reference table is a byte offset, so an edit that changes the length
+	 * of the file silently corrupts it. These are the four things that would break: the header,
+	 * the length, the object count, and `startxref` still landing on the table it names. A bytes
+	 * swap that fails any of them is not used, and the original document is sent instead.
+	 *
+	 * @param string $before Original bytes.
+	 * @param string $after  Edited bytes.
+	 * @return bool
+	 */
+	protected function document_is_intact( $before, $after ) {
+		if ( 0 !== strpos( $after, '%PDF' ) || strlen( $before ) !== strlen( $after ) ) {
+			return false;
+		}
+
+		if ( preg_match_all( '#\d+\s+\d+\s+obj#', $before ) !== preg_match_all( '#\d+\s+\d+\s+obj#', $after ) ) {
+			return false;
+		}
+
+		if ( ! preg_match( '#startxref\s+(\d+)#', $before, $was ) || ! preg_match( '#startxref\s+(\d+)#', $after, $is ) ) {
+			return false;
+		}
+
+		if ( $was[1] !== $is[1] ) {
+			return false;
+		}
+
+		// The table itself - or, for a cross-reference stream, the object that holds it.
+		$at = substr( $after, (int) $is[1], 4 );
+
+		return 'xref' === $at || 1 === preg_match( '#^\d#', $at );
 	}
 
 	/**

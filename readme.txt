@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.11.0
+Stable tag: 1.11.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,10 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode and CloudPrint.
 
 == Changelog ==
+
+= 1.11.1 =
+* Fixed: CloudPrint refused USPS labels bought through EasyPost with "Document Failed Security Checks". EasyPost draws those labels with an embedded-files name tree that contains nothing, and CloudPrint's document check reads any such tree as an attachment. The empty tree is now removed before the label is uploaded, at exactly the same byte length, so the page, the artwork and every cross-reference offset are untouched. A label that really does carry an attachment is sent as it is.
+* Fixed: the same CloudPrint path already carried UPS, FedEx, Shippo and Veeqo labels, and none of them is changed by this - a document that needs nothing is sent byte for byte.
 
 = 1.11.0 =
 * New: silent server-side printing can use CloudPrint as well as PrintNode, side by side on Print Settings. Each keeps its own credentials, so switching between them loses neither.

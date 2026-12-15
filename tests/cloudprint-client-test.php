@@ -297,6 +297,54 @@ function cp_client_with_token( $token = 'tok-1' ) {
     return $client;
 }
 
+/**
+ * A label PDF shaped like the ones EasyPost returns, with whatever catalog extras a case needs.
+ *
+ * The offsets are real, so the result can be checked the way a reader would check it - which is
+ * what makes an in-place edit provable rather than merely plausible.
+ *
+ * @param string $catalog_extra Extra entries for the catalog, e.g. a /Names dictionary.
+ * @param array  $bodies        Extra object bodies, numbered after the three standard ones.
+ * @return string
+ */
+function cp_label_pdf( $catalog_extra = '', array $bodies = [] ) {
+    $objects = array_merge(
+        [
+            '<< /Type /Catalog /Pages 2 0 R ' . $catalog_extra . '>>',
+            '<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 288 432] >>',
+            '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 432] >>',
+        ],
+        $bodies
+    );
+
+    $pdf     = "%PDF-1.4\n";
+    $offsets = [];
+
+    foreach ( $objects as $index => $body ) {
+        $offsets[] = strlen( $pdf );
+        $pdf      .= ( $index + 1 ) . " 0 obj\n" . $body . "\nendobj\n";
+    }
+
+    $xref  = strlen( $pdf );
+    $pdf  .= 'xref' . "\n0 " . ( count( $objects ) + 1 ) . "\n0000000000 65535 f \n";
+
+    foreach ( $offsets as $offset ) {
+        $pdf .= sprintf( "%010d 00000 n \n", $offset );
+    }
+
+    return $pdf . "trailer\n<< /Size " . ( count( $objects ) + 1 ) . " /Root 1 0 R >>\nstartxref\n" . $xref . "\n%%EOF\n";
+}
+
+/**
+ * Exposes document preparation, which nothing outside the client calls.
+ */
+class Shipping_Desk_CloudPrint_Document_Probe extends Shipping_Desk_CloudPrint_Client {
+
+    public function prepare_for_test( $bytes ) {
+        return $this->prepare_document( $bytes );
+    }
+}
+
 $PRINTER = '11111111-1111-4111-8111-111111111111';
 
 echo 'Shipping Desk CloudPrint client checks' . PHP_EOL;
@@ -517,6 +565,91 @@ cp_same( 'order-123-print-1', cp_header( $request, 'X-Request-Id' ), 'and the ca
 cp_same( 'application/json', cp_header( $request, 'Content-Type' ), 'the body is JSON' );
 cp_same( 'Bearer tok-1', cp_header( $request, 'Authorization' ), 'with the Bearer token' );
 cp_same( 30, $request['args']['timeout'], 'on the print timeout' );
+
+/* -- Documents CloudPrint will not accept --------------------------------- */
+
+cp_section( 'an empty attachment tree is removed before upload' );
+
+$probe = new Shipping_Desk_CloudPrint_Document_Probe( 'probe-id', 'probe-secret' );
+
+/*
+ * The shape EasyPost's FPDF renderer writes for USPS: a catalog carrying an /EmbeddedFiles name
+ * tree with no entries. CloudPrint inspects every document and reads any embedded-files tree as
+ * an attachment, answering 422 "Document failed security checks" - which is the refusal the store
+ * reported, USPS only, while the ReportLab-drawn UPS labels printed.
+ */
+$usps = cp_label_pdf( "/Names << /EmbeddedFiles << /Names [\n  \n] >> >>" );
+
+cp_check( false !== strpos( $usps, '/EmbeddedFiles' ), 'the fixture carries the tree that was refused' );
+
+list( $prepared, $changed ) = $probe->prepare_for_test( $usps );
+
+cp_check( $changed, 'it is changed' );
+cp_check( false === strpos( $prepared, '/EmbeddedFiles' ), 'the attachment tree is gone' );
+cp_check( false === strpos( $prepared, '/Names' ), 'and the empty dictionary that held it' );
+cp_same( strlen( $usps ), strlen( $prepared ), 'at exactly the same length, so no cross-reference offset moves' );
+cp_same( 0, strpos( $prepared, '%PDF-1.4' ), 'the header is untouched' );
+cp_same(
+    preg_match_all( '#\d+\s+\d+\s+obj#', $usps ),
+    preg_match_all( '#\d+\s+\d+\s+obj#', $prepared ),
+    'every object is still there'
+);
+cp_check( false !== strpos( $prepared, '/MediaBox [0 0 288 432]' ), 'and so is the page box' );
+cp_check( false !== strpos( $prepared, 'startxref' ), 'the cross-reference pointer is kept' );
+
+cp_reset();
+$GLOBALS['cp_responses'][] = cp_canned( 201, [ 'print_job_id' => 'job-usps' ] );
+$client->send_pdf_base64( $PRINTER, 'USPS Label', $usps );
+
+$payload = cp_payload( cp_last() );
+$sent    = base64_decode( (string) $payload['document_base64'] );
+
+cp_check( false === strpos( $sent, '/EmbeddedFiles' ), 'the uploaded body carries the cleaned document' );
+cp_same( strlen( $usps ), strlen( $sent ), 'of the same size' );
+
+cp_section( 'a document with a real attachment is not silently rewritten' );
+
+$attached = cp_label_pdf(
+    '/Names << /EmbeddedFiles << /Names [(label.xml) 4 0 R] >> >>',
+    [
+        '<< /Type /Filespec /F (label.xml) /EF << /F 5 0 R >> >>',
+        "<< /Type /EmbeddedFile /Length 8 >>\nstream\n<xml/>\n\nendstream",
+    ]
+);
+
+list( $kept, $changed ) = $probe->prepare_for_test( $attached );
+
+cp_check( ! $changed, 'it is sent untouched' );
+cp_same( $attached, $kept, 'byte for byte, because dropping a carrier attachment is not this plugin decision' );
+
+cp_section( 'a document that needs nothing is sent byte for byte' );
+
+$plain = cp_label_pdf();
+
+list( $same, $changed ) = $probe->prepare_for_test( $plain );
+cp_check( ! $changed, 'a label with no name tree is unchanged' );
+cp_same( $plain, $same, 'byte for byte' );
+
+list( $same, $changed ) = $probe->prepare_for_test( '%PDF-1.4 not really a label' );
+cp_check( ! $changed, 'a file with no PDF structure is not parsed' );
+cp_same( '%PDF-1.4 not really a label', $same, 'and comes back untouched' );
+
+cp_section( 'the empty tree is found in either shape' );
+
+$kids = cp_label_pdf( '/Names << /EmbeddedFiles << /Kids [ ] >> >>' );
+
+list( $prepared, $changed ) = $probe->prepare_for_test( $kids );
+cp_check( $changed && false === strpos( $prepared, '/EmbeddedFiles' ), 'a /Kids node with no entries is removed too' );
+
+$shared = cp_label_pdf(
+    '/Names << /Dests 4 0 R /EmbeddedFiles << /Names [ ] >> >>',
+    [ '<< /Names [] >>' ]
+);
+
+list( $prepared, $changed ) = $probe->prepare_for_test( $shared );
+cp_check( $changed, 'a tree standing beside another one is still removed' );
+cp_check( false === strpos( $prepared, '/EmbeddedFiles' ), 'the attachment tree is gone' );
+cp_check( false !== strpos( $prepared, '/Dests 4 0 R' ), 'and the name tree that matters is kept' );
 
 cp_section( 'print options are whitelisted and clamped' );
 
