@@ -49,6 +49,7 @@ class Shipping_Desk_Settings_Transfer {
             'print_mode'            => (string) get_option( 'shipping_desk_print_mode', 'browser' ),
             'print_reference'       => (string) get_option( 'shipping_desk_print_reference', 'order_number' ),
             'print_reference_text'  => (string) get_option( 'shipping_desk_print_reference_text', '' ),
+            'bulk_print_merge'      => (int) get_option( 'shipping_desk_bulk_print_merge', 1 ),
             'printnode_printer_id'  => (int) get_option( 'shipping_desk_printnode_printer_id', 0 ),
             'cloudprint_client_id'  => (string) get_option( 'shipping_desk_cloudprint_client_id', '' ),
             'cloudprint_printer_id' => (string) get_option( 'shipping_desk_cloudprint_printer_id', '' ),
@@ -201,6 +202,11 @@ class Shipping_Desk_Settings_Transfer {
         if ( isset( $settings['print_reference_text'] ) ) {
             update_option( 'shipping_desk_print_reference_text', $this->plugin->settings()->sanitize_print_reference_text( $settings['print_reference_text'] ) );
             $imported[] = 'print_reference_text';
+        }
+
+        if ( isset( $settings['bulk_print_merge'] ) ) {
+            update_option( 'shipping_desk_bulk_print_merge', $settings['bulk_print_merge'] ? 1 : 0 );
+            $imported[] = 'bulk_print_merge';
         }
 
         if ( isset( $settings['printnode_api_key'] ) ) {

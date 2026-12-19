@@ -23,7 +23,7 @@ class Shipping_Desk_Label_Actions {
      * @return void
      */
     public function init() {
-        foreach ( [ 'shipping_desk_print_label', 'shipping_desk_print_pdf', 'shipping_desk_refund_label', 'shipping_desk_reset_shipping', 'shipping_desk_printnode_print_label' ] as $action ) {
+        foreach ( [ 'shipping_desk_print_label', 'shipping_desk_print_labels', 'shipping_desk_print_pdf', 'shipping_desk_refund_label', 'shipping_desk_reset_shipping', 'shipping_desk_printnode_print_label' ] as $action ) {
             add_action( 'wp_ajax_' . $action, [ $this, $action ] );
         }
     }
@@ -223,37 +223,7 @@ class Shipping_Desk_Label_Actions {
                 wp_send_json_error( [ 'message' => $result->get_error_message() ], 500 );
             }
 
-            /*
-             * A page that is not the 4 x 6 the printer is loaded with is the one thing a clipped
-             * label never mentions. Recording it on the order turns "it printed wrong" into a
-             * number somebody can act on.
-             */
-            if ( $context['order'] && is_array( $result['page_in'] ) ) {
-                $page = $result['page_in'];
-
-                if ( abs( 4.0 - $page[0] ) > 0.05 || abs( 6.0 - $page[1] ) > 0.05 ) {
-                    $context['order']->add_order_note(
-                        sprintf(
-                            /* translators: 1: page width in inches, 2: page height in inches, 3: service name */
-                            __( 'Shipping Desk: %3$s received a %1$s x %2$s in page, which is not 4 x 6. A printer loaded with 4 x 6 labels may clip it.', 'shipping-desk' ),
-                            number_format_i18n( $page[0], 2 ),
-                            number_format_i18n( $page[1], 2 ),
-                            'cloudprint' === $result['service'] ? 'CloudPrint' : 'PrintNode'
-                        )
-                    );
-                }
-            }
-
-            /*
-             * A label that had to go by link is the one route that prints clipped on a printer
-             * whose paper does not match, so it is recorded rather than left to look like every
-             * other job.
-             */
-            if ( $context['order'] && 'cloudprint' === $result['service'] && 'url' === $result['transport'] ) {
-                $context['order']->add_order_note(
-                    __( 'Shipping Desk: the label file could not be downloaded, so CloudPrint was given the link instead. On a printer whose paper does not match the label size, that can print clipped.', 'shipping-desk' )
-                );
-            }
+            $this->record_print_notes( $context['order'], $result['service'], $result['transport'], $result['page_in'] );
 
             wp_send_json_success( [
                 'print_job_id' => $result['print_job_id'],
@@ -403,6 +373,206 @@ class Shipping_Desk_Label_Actions {
         exit;
     }
 
+    /**
+     * Print several labels in one request (Bulk Print and the print leg of Buy + Print).
+     *
+     * Bytes for each label are acquired exactly as the single-label path acquires them. When the
+     * store allows merging and at least two labels produced bytes, the PDFs are merged into one
+     * multi-page document and submitted as ONE print job - which is the whole point: CloudPrint
+     * pays a sizeable per-job start-up wait, and one job with N pages pays it once. Labels are
+     * merged in chunks (`bulk_print_merge_max`, default 10) so an upload stays modest.
+     *
+     * Merging never decides whether a label prints. A document the merger refuses falls back to
+     * one job per label, exactly as before; a label that could not be downloaded at all goes by
+     * URL as before. And if a merged job was already submitted and the service returned an error,
+     * the labels are NOT retried one by one - that could print twice.
+     *
+     * @return void
+     */
+    public function shipping_desk_print_labels() {
+        $this->plugin->require_cap();
+        $this->extend_time_limit();
+
+        $nonce = isset( $_POST['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ) : '';
+        $rows  = array();
+        if ( isset( $_POST['rows_json'] ) ) {
+            $decoded = json_decode( wp_unslash( $_POST['rows_json'] ), true );
+            if ( is_array( $decoded ) ) {
+                $rows = $decoded;
+            }
+        }
+
+        // The bulk nonce, or any per-order nonce carried in the payload - the same rule bulk buy
+        // accepts, so a cached script that sends only its row nonce keeps working.
+        $nonce_valid = '' !== $nonce && wp_verify_nonce( $nonce, 'shipping_desk_bulk_buy' );
+        if ( ! $nonce_valid && '' !== $nonce ) {
+            foreach ( $rows as $row ) {
+                if ( is_array( $row ) && ! empty( $row['order_id'] ) && wp_verify_nonce( $nonce, 'shipping_desk_order_' . (int) $row['order_id'] ) ) {
+                    $nonce_valid = true;
+                    break;
+                }
+            }
+        }
+        if ( ! $nonce_valid ) {
+            wp_send_json_error( array( 'message' => __( 'Invalid nonce.', 'shipping-desk' ) ), 400 );
+        }
+        if ( empty( $rows ) ) {
+            wp_send_json_error( array( 'message' => __( 'No labels to print.', 'shipping-desk' ) ), 400 );
+        }
+
+        $service = $this->plugin->print_service_for_forced_print();
+        if ( '' === $service ) {
+            wp_send_json_error( array( 'message' => $this->plugin->print_service_none_message() ), 400 );
+        }
+        if ( ! $this->plugin->print_service_is_ready( $service ) ) {
+            wp_send_json_error( array( 'message' => $this->plugin->print_service_message( $service ) ), 400 );
+        }
+
+        $printed = 0;
+        $failed  = 0;
+        $errors  = array();
+        $items   = array();
+
+        foreach ( $rows as $row ) {
+            if ( ! is_array( $row ) ) {
+                continue;
+            }
+            $order_id  = isset( $row['order_id'] ) ? (int) $row['order_id'] : 0;
+            $remote_id = isset( $row['remote_id'] ) ? sanitize_text_field( (string) $row['remote_id'] ) : '';
+
+            $context = $this->context_for_row( $order_id, $remote_id );
+            if ( is_wp_error( $context ) ) {
+                $failed++;
+                $errors[] = 'Order #' . $order_id . ': ' . $context->get_error_message();
+                continue;
+            }
+
+            $target = $this->label_client( $context );
+            if ( is_wp_error( $target ) ) {
+                $failed++;
+                $errors[] = 'Order #' . $order_id . ': ' . $target->get_error_message();
+                continue;
+            }
+
+            $label_url = $this->printable_label_url( $target );
+            if ( is_wp_error( $label_url ) ) {
+                $failed++;
+                $errors[] = 'Order #' . $order_id . ': ' . $label_url->get_error_message();
+                continue;
+            }
+            $label_url = Shipping_Desk_Helpers::absolute_url( $label_url );
+            if ( '' === $label_url ) {
+                $failed++;
+                $errors[] = 'Order #' . $order_id . ': ' . __( 'The shipping provider did not return a label URL.', 'shipping-desk' );
+                continue;
+            }
+
+            $resolved = $this->label_bytes( $target, $label_url );
+            if ( is_wp_error( $resolved ) ) {
+                $failed++;
+                $errors[] = 'Order #' . $order_id . ': ' . $resolved->get_error_message();
+                continue;
+            }
+
+            $items[] = array(
+                'order_id'  => $order_id,
+                'order'     => $context['order'],
+                'target'    => $target,
+                'label_url' => $label_url,
+                'bytes'     => $resolved['bytes'],
+                'pdf_url'   => $resolved['pdf_url'],
+            );
+        }
+
+        /*
+         * Byte-backed labels can be merged; URL-only labels (a failed download) cannot, and are
+         * printed individually below, exactly as before merging existed. The source page is
+         * checked before merging because the merged document's first page says nothing about the
+         * other ones.
+         */
+        $merge_items = array();
+        $url_items   = array();
+        foreach ( $items as $item ) {
+            if ( null !== $item['bytes'] ) {
+                $this->record_print_notes( $item['order'], $service, 'bytes', $this->label_page_inches( $item['bytes'] ) );
+                $merge_items[] = $item;
+            } else {
+                $url_items[] = $item;
+            }
+        }
+
+        $chunks = array();
+        if ( $this->plugin->bulk_print_merge_enabled() ) {
+            $chunks = array_chunk( $merge_items, $this->plugin->bulk_print_merge_max() );
+        } else {
+            foreach ( $merge_items as $item ) {
+                $chunks[] = array( $item );
+            }
+        }
+
+        foreach ( $chunks as $chunk ) {
+            if ( count( $chunk ) > 1 ) {
+                $documents = array();
+                $order_ids = array();
+                foreach ( $chunk as $item ) {
+                    $documents[] = $item['bytes'];
+                    $order_ids[] = $item['order_id'];
+                }
+
+                if ( ! class_exists( 'Shipping_Desk_PDF_Merger' ) ) {
+                    require_once __DIR__ . '/class-pdf-merger.php';
+                }
+
+                $merged = Shipping_Desk_PDF_Merger::merge( $documents );
+                if ( is_string( $merged ) ) {
+                    $reference = 'batch-' . implode( '-', $order_ids );
+                    $result    = $this->submit_print_document( $service, 'Shipping Labels (' . count( $chunk ) . ')', $merged, '', $reference );
+
+                    if ( is_wp_error( $result ) ) {
+                        // The job was submitted and the service failed: never retry per label. A
+                        // timeout may mean the merged document already printed.
+                        foreach ( $chunk as $item ) {
+                            $failed++;
+                            $errors[] = 'Order #' . $item['order_id'] . ': ' . $result->get_error_message();
+                        }
+                    } else {
+                        $printed += count( $chunk );
+                    }
+                    continue;
+                }
+                // Merging was refused before anything was sent: fall through to one job per label.
+            }
+
+            foreach ( $chunk as $item ) {
+                $result = $this->submit_print_document( $service, 'Shipping Label', $item['bytes'], $item['pdf_url'], $item['target']['reference'] );
+                if ( is_wp_error( $result ) ) {
+                    $failed++;
+                    $errors[] = 'Order #' . $item['order_id'] . ': ' . $result->get_error_message();
+                } else {
+                    $printed++;
+                }
+            }
+        }
+
+        foreach ( $url_items as $item ) {
+            $result = $this->submit_print_document( $service, 'Shipping Label', null, $item['pdf_url'], $item['target']['reference'] );
+            if ( is_wp_error( $result ) ) {
+                $failed++;
+                $errors[] = 'Order #' . $item['order_id'] . ': ' . $result->get_error_message();
+            } else {
+                $printed++;
+                $this->record_print_notes( $item['order'], $service, $result['transport'], $result['page_in'] );
+            }
+        }
+
+        wp_send_json_success( array(
+            'printed' => $printed,
+            'failed'  => $failed,
+            'errors'  => $errors,
+            'service' => $service,
+        ) );
+    }
+
     public function shipping_desk_refund_label() {
         $this->plugin->require_cap();
         $context = $this->get_shipment_action_context();
@@ -525,22 +695,20 @@ class Shipping_Desk_Label_Actions {
     /* -- Sending a job to a printer -------------------------------------------- */
 
     /**
-     * Send a label to a server print service.
+     * Acquire the printable PDF bytes for a label, or null when only a URL is available.
      *
      * Bytes are preferred for both services. A client that can hand back the label PDF has
      * already produced the 4x6 files that print correctly - EasyPost's UPS label arrives on a
      * 4x7 page that is a 4x6 label plus a blank inch, and the client crops the page box - and a
      * job CloudPrint does not have to fetch cannot fail to fetch. A provider whose label exists
-     * only as a URL still works: PrintNode and CloudPrint both fetch it, so printing never breaks
-     * because our own download did.
+     * only as a URL is downloaded here; a failed download is not an error, because the URL is
+     * still there to fall back on.
      *
      * @param array  $target    Client and reference from label_client().
-     * @param string $title     Job title.
-     * @param string $service   'printnode' or 'cloudprint'; already known to be ready.
      * @param string $label_url Already-resolved fallback URL.
-     * @return array|WP_Error   ['service' => string, 'print_job_id' => string]
+     * @return array|WP_Error   ['bytes' => ?string, 'pdf_url' => string]
      */
-    protected function print_label_server_side( array $target, $title, $service, $label_url ) {
+    protected function label_bytes( array $target, $label_url ) {
         $bytes = null;
 
         if ( method_exists( $target['client'], 'get_printable_label_pdf' ) ) {
@@ -578,6 +746,28 @@ class Shipping_Desk_Label_Actions {
             }
         }
 
+        return [
+            'bytes'   => $bytes,
+            'pdf_url' => $pdf_url,
+        ];
+    }
+
+    /**
+     * Submit one print job to the resolved service.
+     *
+     * The single service branch lives here: the single-label path, a batch run's merged job and
+     * its per-label fallback all reach CloudPrint or PrintNode through this one method, so the
+     * media pin, document preparation, the 413 fallback and the idempotency key cannot drift
+     * between paths.
+     *
+     * @param string      $service   'printnode' or 'cloudprint'; already known to be ready.
+     * @param string      $title     Job title.
+     * @param string|null $bytes     PDF bytes, or null when the label is only a URL.
+     * @param string      $pdf_url   URL of the label PDF ('' when there is none, e.g. merged bytes).
+     * @param string      $reference Label or batch reference used in the idempotency key.
+     * @return array|WP_Error ['service' => string, 'print_job_id' => string, 'page_in' => ..., 'transport' => string]
+     */
+    protected function submit_print_document( $service, $title, $bytes, $pdf_url, $reference ) {
         /*
          * Which route the label actually took. This is the one thing about a print that varies from
          * job to job - a download that failed sends the same label down the URL route, which is the
@@ -588,7 +778,7 @@ class Shipping_Desk_Label_Actions {
 
         if ( 'cloudprint' === $service ) {
             $printer_id = $this->plugin->cloudprint_printer_id();
-            $key        = $this->print_job_key( $service, $target['reference'] );
+            $key        = $this->print_job_key( $service, $reference );
             $options    = [
                 'idempotency_key' => $key,
                 'request_id'      => $key,
@@ -652,6 +842,124 @@ class Shipping_Desk_Label_Actions {
             'page_in'      => $this->label_page_inches( $bytes ),
             'transport'    => $transport,
         ];
+    }
+
+    /**
+     * Send one label to a server print service (the single-label paths).
+     *
+     * @param array  $target    Client and reference from label_client().
+     * @param string $title     Job title.
+     * @param string $service   'printnode' or 'cloudprint'; already known to be ready.
+     * @param string $label_url Already-resolved fallback URL.
+     * @return array|WP_Error   ['service' => string, 'print_job_id' => string]
+     */
+    protected function print_label_server_side( array $target, $title, $service, $label_url ) {
+        $resolved = $this->label_bytes( $target, $label_url );
+        if ( is_wp_error( $resolved ) ) {
+            return $resolved;
+        }
+
+        return $this->submit_print_document( $service, $title, $resolved['bytes'], $resolved['pdf_url'], $target['reference'] );
+    }
+
+    /**
+     * Write the per-order notes a print produces.
+     *
+     * A page that is not the 4 x 6 the printer is loaded with is the one thing a clipped label
+     * never mentions, so a non-4x6 page is recorded on the order. A CloudPrint job that had to go
+     * by link is the one route that prints clipped on a printer whose paper does not match, so it
+     * is recorded too. Shared by the single-label path and the batch endpoint, so both say the
+     * same thing about the same print.
+     *
+     * @param WC_Order|null $order     Order the label belongs to.
+     * @param string        $service   Print service.
+     * @param string        $transport 'bytes' or 'url'.
+     * @param array|null    $page_in   First page size in inches, or null.
+     * @return void
+     */
+    protected function record_print_notes( $order, $service, $transport, $page_in ) {
+        if ( ! $order ) {
+            return;
+        }
+
+        if ( is_array( $page_in ) ) {
+            if ( abs( 4.0 - $page_in[0] ) > 0.05 || abs( 6.0 - $page_in[1] ) > 0.05 ) {
+                $order->add_order_note(
+                    sprintf(
+                        /* translators: 1: page width in inches, 2: page height in inches, 3: service name */
+                        __( 'Shipping Desk: %3$s received a %1$s x %2$s in page, which is not 4 x 6. A printer loaded with 4 x 6 labels may clip it.', 'shipping-desk' ),
+                        number_format_i18n( $page_in[0], 2 ),
+                        number_format_i18n( $page_in[1], 2 ),
+                        'cloudprint' === $service ? 'CloudPrint' : 'PrintNode'
+                    )
+                );
+            }
+        }
+
+        if ( 'cloudprint' === $service && 'url' === $transport ) {
+            $order->add_order_note(
+                __( 'Shipping Desk: the label file could not be downloaded, so CloudPrint was given the link instead. On a printer whose paper does not match the label size, that can print clipped.', 'shipping-desk' )
+            );
+        }
+    }
+
+    /**
+     * Resolve which provider and reference a row's label belongs to.
+     *
+     * The same provider/mode/reference rules as get_shipment_action_context(), but reading the
+     * order given rather than $_REQUEST, and returning an error for the batch summary instead of
+     * ending the request: one bad row must not stop the rest of the batch.
+     *
+     * @param int    $order_id  Order id from the row.
+     * @param string $remote_id Remote shipment id supplied by the row, when present.
+     * @return array|WP_Error Same shape as get_shipment_action_context().
+     */
+    protected function context_for_row( $order_id, $remote_id ) {
+        $m     = Shipping_Desk_Helpers::meta_keys();
+        $order = $order_id ? wc_get_order( $order_id ) : null;
+        if ( ! $order ) {
+            return new WP_Error( 'order_not_found', __( 'Order not found.', 'shipping-desk' ) );
+        }
+        if ( '' === (string) $remote_id ) {
+            $remote_id = (string) $order->get_meta( $m['remote_id'] );
+        }
+        if ( '' === (string) $remote_id ) {
+            return new WP_Error( 'remote_id_missing', __( 'Remote shipment ID missing.', 'shipping-desk' ) );
+        }
+
+        // Which provider owns this label. Orders shipped before the provider setting existed
+        // carry no marker and are Veeqo's by definition.
+        $provider = $this->plugin->normalize_provider( (string) $order->get_meta( $m['provider'] ), 'veeqo' );
+        $mode     = '';
+        if ( in_array( $provider, [ 'shippo', 'easypost' ], true ) ) {
+            $mode = (string) $order->get_meta( $m['provider_mode'] );
+            if ( ! in_array( $mode, [ 'test', 'live' ], true ) ) {
+                $mode = $this->plugin->provider_mode( $provider );
+            }
+        }
+        $reference = in_array( $provider, [ 'shippo', 'easypost' ], true )
+            ? (string) $order->get_meta( $m['label_id'] )
+            : (string) $remote_id;
+
+        return [
+            'order'           => $order,
+            'remote_id'       => (string) $remote_id,
+            'provider'        => $provider,
+            'provider_mode'   => $mode,
+            'label_reference' => $reference,
+        ];
+    }
+
+    /**
+     * Give a multi-label print request more time than PHP's default.
+     *
+     * A batch acquires each label's PDF one after another (provider fetch, then a download for
+     * Shippo/Veeqo), so it can outlast the default execution window on a slow provider.
+     *
+     * @return void
+     */
+    protected function extend_time_limit() {
+        @set_time_limit( 180 );
     }
 
     /**

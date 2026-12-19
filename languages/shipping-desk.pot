@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-14T18:45:44+00:00\n"
+"POT-Creation-Date: 2026-12-19T15:11:37+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shipping-desk\n"
@@ -125,6 +125,47 @@ msgstr ""
 
 #: includes/class-plugin.php:809
 msgid "Also offer suggestions on the checkout page"
+msgstr ""
+
+#: includes/class-pdf-merger.php:639
+msgid "A PDF hex string is not closed, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:551
+msgid "A PDF object dictionary is not closed, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:469
+#: includes/class-pdf-merger.php:487
+msgid "A PDF page has no dictionary to extend, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:482
+msgid "A PDF page has no MediaBox, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:511
+msgid "A PDF page references its own page tree, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:410
+msgid "A PDF page tree node has no child pages, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:407
+msgid "A PDF page tree node has no Kids array, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:430
+msgid "A PDF page tree node is neither a page nor a page tree, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:559
+msgid "A PDF stream is not closed, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:622
+msgid "A PDF string literal is not closed, so it was not merged."
 msgstr ""
 
 #: includes/class-plugin.php:2153
@@ -247,6 +288,14 @@ msgstr ""
 
 #: includes/class-plugin.php:1371
 msgid "Bulk Print"
+msgstr ""
+
+#: includes/class-plugin.php:487
+msgid "Bulk Print and Bulk Buy + Print send one multi-page PDF instead of one job per label, so the printer start-up wait is paid once. A label that cannot be merged is printed as its own job, exactly as before."
+msgstr ""
+
+#: includes/class-plugin.php:480
+msgid "Bulk printing"
 msgstr ""
 
 #: includes/class-update-checker.php
@@ -826,6 +875,10 @@ msgstr ""
 msgid "Matched a transaction id. The parent shipment id is listed below if you need it."
 msgstr ""
 
+#: includes/class-plugin.php:485
+msgid "Merge bulk labels into one print job"
+msgstr ""
+
 #: includes/class-plugin.php:2218
 msgid "Mode"
 msgstr ""
@@ -872,6 +925,10 @@ msgstr ""
 msgid "No file was uploaded."
 msgstr ""
 
+#: includes/class-label-actions.php:420
+msgid "No labels to print."
+msgstr ""
+
 #: includes/class-plugin.php:1533
 #: includes/class-plugin.php:1543
 msgid "None"
@@ -879,6 +936,10 @@ msgstr ""
 
 #: includes/class-plugin.php:2292
 msgid "None of this changes which provider buys the next label."
+msgstr ""
+
+#: includes/class-pdf-merger.php:83
+msgid "No pages were found to merge."
 msgstr ""
 
 #: includes/class-plugin.php:852
@@ -1635,8 +1696,16 @@ msgstr ""
 msgid "The CloudPrint client app is missing a permission this plugin needs. Grant it these scopes: %s"
 msgstr ""
 
+#: includes/class-pdf-merger.php:77
+msgid "The combined document has too many pages to merge."
+msgstr ""
+
 #: includes/class-box-history.php:638
 msgid "The database object is not available."
+msgstr ""
+
+#: includes/class-pdf-merger.php:114
+msgid "The document is not a PDF."
 msgstr ""
 
 #: includes/class-easypost-client.php:1435
@@ -1661,6 +1730,109 @@ msgstr ""
 
 #: includes/class-plugin.php:3065
 msgid "The label was bought and its tracking number recorded, but a PHP error interrupted what followed: %1$s (%2$s:%3$d). Check the order - a customer email may not have been sent."
+msgstr ""
+
+#: includes/class-pdf-merger.php:94
+msgid "The merged PDF could not be assembled."
+msgstr ""
+
+#: includes/class-pdf-merger.php:98
+msgid "The merged PDF failed its own check."
+msgstr ""
+
+#: includes/class-pdf-merger.php:194
+msgid "The PDF catalog has no page tree, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:311
+msgid "The PDF has an object offset outside the file."
+msgstr ""
+
+#: includes/class-pdf-merger.php:328
+msgid "The PDF has an object that does not start with an object header."
+msgstr ""
+
+#: includes/class-pdf-merger.php:337
+msgid "The PDF has an object with no endobj."
+msgstr ""
+
+#: includes/class-pdf-merger.php:365
+msgid "The PDF has no pages, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:168
+msgid "The PDF has no root catalog, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:130
+msgid "The PDF has no startxref, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:275
+msgid "The PDF has no trailer, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:253
+#: includes/class-pdf-merger.php:451
+#: includes/class-pdf-merger.php:516
+msgid "The PDF has too many objects to merge."
+msgstr ""
+
+#: includes/class-pdf-merger.php:123
+#: includes/class-pdf-merger.php:279
+msgid "The PDF is encrypted, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:387
+msgid "The PDF page tree contains a cycle, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:384
+msgid "The PDF page tree is too deep, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:305
+msgid "The PDF references an object that is missing, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:143
+msgid "The PDF startxref does not point at an xref table."
+msgstr ""
+
+#: includes/class-pdf-merger.php:136
+msgid "The PDF startxref points outside the file."
+msgstr ""
+
+#: includes/class-pdf-merger.php:238
+msgid "The PDF trailer dictionary is not closed."
+msgstr ""
+
+#: includes/class-pdf-merger.php:234
+msgid "The PDF trailer is not a dictionary."
+msgstr ""
+
+#: includes/class-pdf-merger.php:126
+msgid "The PDF uses compressed object or cross-reference streams, so it was not merged."
+msgstr ""
+
+#: includes/class-pdf-merger.php:331
+msgid "The PDF xref offset does not point at the object it names."
+msgstr ""
+
+#: includes/class-pdf-merger.php:228
+msgid "The PDF xref section ends unexpectedly."
+msgstr ""
+
+#: includes/class-pdf-merger.php:217
+msgid "The PDF xref section is not a classic table."
+msgstr ""
+
+#: includes/class-pdf-merger.php:245
+msgid "The PDF xref subsection header could not be read."
+msgstr ""
+
+#: includes/class-pdf-merger.php:258
+msgid "The PDF xref table could not be read."
 msgstr ""
 
 #: includes/class-plugin.php:549
@@ -1691,6 +1863,10 @@ msgstr ""
 
 #: includes/class-cloudprint-client.php:487
 msgid "There was no label file to send to CloudPrint."
+msgstr ""
+
+#: includes/class-pdf-merger.php:41
+msgid "There was nothing to merge."
 msgstr ""
 
 #: includes/class-plugin.php:742

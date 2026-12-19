@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.11.1
+Stable tag: 1.12.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,12 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode and CloudPrint.
 
 == Changelog ==
+
+= 1.12.0 =
+* New: Bulk Print and the print leg of Bulk Buy + Print merge the selected labels into one multi-page PDF and send a single print job, so the printer's start-up wait is paid once instead of once per label. Works on Processing and Completed, through CloudPrint and PrintNode, and with labels mixed from EasyPost, Shippo and Veeqo in one job.
+* New: Print Settings gains a Bulk printing option - "Merge bulk labels into one print job", on by default. Untick it to return to one print job per label at once.
+* Note: labels are merged in chunks of up to ten; a single selected label prints exactly as before. A label that cannot be merged safely falls back to its own print job, and a label that cannot be downloaded still prints by URL, so nothing fails because of the merge.
+* Note: a merged job the service rejects is reported and not retried label by label, because a timeout does not mean the job did not print.
 
 = 1.11.1 =
 * Fixed: CloudPrint refused USPS labels bought through EasyPost with "Document Failed Security Checks". EasyPost draws those labels with an embedded-files name tree that contains nothing, and CloudPrint's document check reads any such tree as an attachment. The empty tree is now removed before the label is uploaded, at exactly the same byte length, so the page, the artwork and every cross-reference offset are untouched. A label that really does carry an attachment is sent as it is.

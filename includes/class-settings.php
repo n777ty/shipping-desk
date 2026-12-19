@@ -149,6 +149,10 @@ class Shipping_Desk_Settings {
             return in_array( $value, [ 'order_number', 'customer_name', 'custom' ], true ) ? $value : 'order_number';
         } ] );
         register_setting( 'shipping_desk_print_settings', 'shipping_desk_print_reference_text', [ 'sanitize_callback' => [ $this, 'sanitize_print_reference_text' ] ] );
+        // Bulk Print / Buy + Print merge their labels into one multi-page print job when possible.
+        register_setting( 'shipping_desk_print_settings', 'shipping_desk_bulk_print_merge', [ 'sanitize_callback' => function ( $value ) {
+            return $value ? 1 : 0;
+        } ] );
 
         /*
          * CloudPrint credentials. The client id is a public identifier and the secret is not,

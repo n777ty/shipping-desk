@@ -386,6 +386,7 @@ class Shipping_Desk_Plugin {
             'shipping_desk_from_address',
             'shipping_desk_boxes',
             'shipping_desk_print_mode',
+            'shipping_desk_bulk_print_merge',
             'shipping_desk_printnode_api_key',
             'shipping_desk_printnode_printer_id',
         ];
@@ -430,6 +431,7 @@ class Shipping_Desk_Plugin {
         $print_mode      = get_option( 'shipping_desk_print_mode', 'browser' );
         $print_reference = get_option( 'shipping_desk_print_reference', 'order_number' );
         $reference_text  = get_option( 'shipping_desk_print_reference_text', '' );
+        $bulk_print_merge = (int) get_option( 'shipping_desk_bulk_print_merge', 1 );
 
         // CloudPrint: a credential pair and a printer UUID. Kept apart from PrintNode's own
         // options so switching services never loses either one's credentials.
@@ -472,6 +474,17 @@ class Shipping_Desk_Plugin {
                             <p class="description">
                                 <?php esc_html_e( 'The text printed in the carrier\'s reference field on the label, for browser and server printing alike. Up to 30 characters - the tightest carrier limit.', 'shipping-desk' ); ?>
                             </p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><?php esc_html_e( 'Bulk printing', 'shipping-desk' ); ?></th>
+                        <td>
+                            <input type="hidden" name="shipping_desk_bulk_print_merge" value="0" />
+                            <label>
+                                <input type="checkbox" name="shipping_desk_bulk_print_merge" value="1" <?php checked( $bulk_print_merge, 1 ); ?> />
+                                <?php esc_html_e( 'Merge bulk labels into one print job', 'shipping-desk' ); ?>
+                            </label>
+                            <p class="description"><?php esc_html_e( 'Bulk Print and Bulk Buy + Print send one multi-page PDF instead of one job per label, so the printer start-up wait is paid once. A label that cannot be merged is printed as its own job, exactly as before.', 'shipping-desk' ); ?></p>
                         </td>
                     </tr>
                 </table>
@@ -785,8 +798,8 @@ class Shipping_Desk_Plugin {
         if ( strpos( (string) $hook, 'shipping-desk' ) === false ) {
             return;
         }
-        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.11.1' );
-        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.11.1', true );
+        wp_enqueue_style( 'shipping-desk-admin', $this->url . 'admin/css/admin.css', [], '1.12.0' );
+        wp_enqueue_script( 'shipping-desk-admin', $this->url . 'admin/js/admin.js', [ 'jquery' ], '1.12.0', true );
         wp_localize_script( 'shipping-desk-admin', 'ShippingDesk', [
             'ajaxurl'     => admin_url( 'admin-ajax.php' ),
             'bulkNonce'   => wp_create_nonce( 'shipping_desk_bulk_buy' ),
@@ -2499,6 +2512,34 @@ class Shipping_Desk_Plugin {
         }
 
         return false;
+    }
+
+    /**
+     * Whether a bulk print run merges its labels into one multi-page print job.
+     *
+     * On by default; a store can switch it off on Print Settings or with the
+     * `shipping_desk_bulk_print_merge` filter. A merge that is refused for any reason still falls
+     * back to one job per label, so this only decides whether merging is attempted.
+     *
+     * @return bool
+     */
+    public function bulk_print_merge_enabled() {
+        return (bool) apply_filters( 'shipping_desk_bulk_print_merge', (bool) get_option( 'shipping_desk_bulk_print_merge', 1 ) );
+    }
+
+    /**
+     * How many labels go into one merged PDF job.
+     *
+     * A default of ten keeps a merged upload modest for CloudPrint's inline limit while turning
+     * a full page of twenty selected orders into two jobs instead of twenty. Filters:
+     * `shipping_desk_bulk_print_merge_max`.
+     *
+     * @return int
+     */
+    public function bulk_print_merge_max() {
+        $max = (int) apply_filters( 'shipping_desk_bulk_print_merge_max', 10 );
+
+        return max( 1, min( 100, $max ) );
     }
 
     /**

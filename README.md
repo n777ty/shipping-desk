@@ -31,12 +31,15 @@ one-off "Manual..." box is never remembered, and a box you later delete or re-si
 suggested rather than being guessed at.
 
 **Printing** — browser printing or silent server-side printing through
-[PrintNode](https://www.printnode.com/). The reference printed in the carrier's
+[PrintNode](https://www.printnode.com/) or CloudPrint. The reference printed in the carrier's
 reference field is configurable: the order number (default), the customer's ship-to
 name, or a fixed string of your own. Both paths receive the same file: labels are bought
 as 4x6 PDFs, and carriers that return a different page size — UPS at 4x7, FedEx on a US
 letter page — are cropped to a true 4x6 page box, so a 4x6 thermal printer prints at 100%
-instead of scaling the label down to a quarter of the stock.
+instead of scaling the label down to a quarter of the stock. Bulk Print and Buy + Print
+merge their labels into one multi-page PDF and send a single print job (one per chunk of
+up to ten), so the printer's start-up wait is paid once; a label that cannot be merged
+safely is printed as its own job, as before.
 
 **Refunds** — refund or cancel through the provider that sold the label, including the ones
 bought before you switched providers. Each order records who sold its label.

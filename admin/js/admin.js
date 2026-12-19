@@ -1725,47 +1725,57 @@
         return '';
     }
 
-    function runBulkPrint($form, $table, rows, index, result) {
+    /*
+     * Bulk Print / Buy + Print: one request for the selected rows.
+     *
+     * The server merges the labels into as few print jobs as it can (one multi-page PDF per
+     * chunk), which is what removes the per-job printer start-up wait. It also owns the
+     * fallback: a label that cannot be merged is printed as its own job there, so this side
+     * only reports what the server says happened. A transport failure here is not retried
+     * automatically - the server may already have printed - and the rows stay selected so the
+     * operator can print again.
+     */
+    function runBulkPrint($form, $table, rows, result) {
         var $status = $form.find('.shipping-desk-bulk-status');
         var via = result.service ? ' via ' + serverPrintLabel(result.service) : '';
-        if (index >= rows.length) {
-            setBulkControls($form, false);
-            syncSelectAll($table);
-            var message = result.printed + (result.printed === 1 ? ' label printed' : ' labels printed') + via + '.';
-            if (result.failed) {
-                message += ' ' + result.failed + ' failed.' + (result.errors.length ? ' ' + result.errors.join(' ') : '');
-            }
-            // When chained after a bulk buy, keep the purchase summary visible
-            // in front of the print summary.
-            $status.text((result.prefix || '') + message);
-            return;
-        }
+        var payload = [];
+        $(rows).each(function () {
+            var $row = $(this).closest('tr');
+            payload.push({
+                order_id: $row.data('order-id'),
+                remote_id: $row.data('remote-id') || '',
+                nonce: $row.data('nonce') || ''
+            });
+        });
 
-        var $row = $(rows[index]).closest('tr');
-        var orderId = $row.data('order-id');
-        var nonce = $row.data('nonce');
-        var remoteId = $row.data('remote-id') || '';
-        $status.text((result.prefix || '') + 'Printing label ' + (index + 1) + ' of ' + rows.length + ' for Order #' + orderId + via + '...');
+        setBulkControls($form, true);
+        $status.text((result.prefix || '') + 'Printing ' + payload.length
+            + (payload.length === 1 ? ' label' : ' labels') + via + '...');
+
         $.post(ShippingDesk.ajaxurl, {
-            action: 'shipping_desk_print_label',
-            order_id: orderId,
-            remote_id: remoteId,
-            server_print: 1,
-            _wpnonce: nonce
+            action: 'shipping_desk_print_labels',
+            rows_json: JSON.stringify(payload),
+            _wpnonce: (ShippingDesk && ShippingDesk.bulkNonce) ? ShippingDesk.bulkNonce : $form.attr('data-bulk-nonce')
         })
-            .done(function () {
-                result.printed++;
-                // Row stays selected so a failed print can be retried without
-                // reselecting every checkbox.
+            .done(function (resp) {
+                setBulkControls($form, false);
+                syncSelectAll($table);
+                var data = (resp && resp.success && resp.data) ? resp.data : {};
+                var printed = parseInt(data.printed, 10) || 0;
+                var failed = parseInt(data.failed, 10) || 0;
+                var errors = $.isArray(data.errors) ? data.errors : [];
+                var message = printed + (printed === 1 ? ' label printed' : ' labels printed') + via + '.';
+                if (failed) {
+                    message += ' ' + failed + ' failed.' + (errors.length ? ' ' + errors.join(' ') : '');
+                }
+                // When chained after a bulk buy, keep the purchase summary visible
+                // in front of the print summary.
+                $status.text((result.prefix || '') + message);
             })
             .fail(function (xhr) {
-                result.failed++;
-                result.errors.push(
-                    'Order #' + orderId + ': ' + ajaxErrorMessage(xhr, 'Error printing label.')
-                );
-            })
-            .always(function () {
-                runBulkPrint($form, $table, rows, index + 1, result);
+                setBulkControls($form, false);
+                syncSelectAll($table);
+                $status.text((result.prefix || '') + 'Error printing labels: ' + ajaxErrorMessage(xhr, 'Unknown error'));
             });
     }
 
@@ -1820,11 +1830,7 @@
                     return;
                 }
 
-                setBulkControls($form, true);
-                runBulkPrint($form, $table, $selected.toArray(), 0, {
-                    printed: 0,
-                    failed: 0,
-                    errors: [],
+                runBulkPrint($form, $table, $selected.toArray(), {
                     service: data.service || ''
                 });
             });
@@ -1956,10 +1962,7 @@
             $status.text(message);
 
             if (printAfter && $purchased.length) {
-                runBulkPrint($form, $table, $purchased.toArray(), 0, {
-                    printed: 0,
-                    failed: 0,
-                    errors: [],
+                runBulkPrint($form, $table, $purchased.toArray(), {
                     prefix: message + ' ',
                     service: printService
                 });

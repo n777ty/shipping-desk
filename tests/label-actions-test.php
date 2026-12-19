@@ -65,6 +65,11 @@ function wp_verify_nonce( $nonce, $action ) { return isset( $GLOBALS['la_nonces'
 function wc_get_order( $id ) { return isset( $GLOBALS['la_orders'][ $id ] ) ? $GLOBALS['la_orders'][ $id ] : false; }
 function apply_filters( $tag, $value ) { return isset( $GLOBALS['la_filters'][ $tag ] ) ? $GLOBALS['la_filters'][ $tag ] : $value; }
 function is_wp_error( $v ) { return $v instanceof WP_Error; }
+function wp_rand( $min = 0, $max = 999 ) { return $max; }
+function wp_parse_url( $url, $component = -1 ) { return -1 === $component ? parse_url( $url ) : parse_url( $url, $component ); }
+function wp_remote_get( $url, $args = array() ) { return new WP_Error( 'http_request_failed', 'offline in tests' ); }
+function number_format_i18n( $number, $decimals = 0 ) { return number_format( (float) $number, (int) $decimals ); }
+function get_option( $name, $default = false ) { return isset( $GLOBALS['la_options'][ $name ] ) ? $GLOBALS['la_options'][ $name ] : $default; }
 
 class WP_Error {
 	private $code;
@@ -72,6 +77,7 @@ class WP_Error {
 	public function __construct( $code = '', $message = '' ) { $this->code = $code; $this->message = $message; }
 	public function get_error_code() { return $this->code; }
 	public function get_error_message() { return $this->message; }
+	public function get_error_data() { return null; }
 }
 
 class WC_Order {}
@@ -94,11 +100,38 @@ require_once dirname( __DIR__ ) . '/includes/helpers.php';
 $GLOBALS['la_m'] = Shipping_Desk_Helpers::meta_keys();
 
 class La_Client {
-	public $url    = 'https://labels.example/fresh.pdf';
-	public $refund = true;
-	public $asked  = array();
+	public $url     = 'https://labels.example/fresh.pdf';
+	public $refund  = true;
+	public $asked   = array();
+	public $pdf     = null;
+	public $pdf_url = null;
 	public function get_label_url( $ref ) { $this->asked[] = $ref; return $this->url; }
 	public function refund_shipment( $ref ) { $this->asked[] = 'refund:' . $ref; return $this->refund; }
+	public function get_printable_label_pdf( $ref ) { return array( 'bytes' => $this->pdf ); }
+	public function get_label_pdf_url( $ref ) { return null === $this->pdf_url ? '' : $this->pdf_url; }
+}
+
+/** Just enough of the CloudPrint client to see which jobs a run submitted. */
+class La_CloudPrint {
+	public $jobs    = array();
+	public $respond = null;
+	public function send_pdf_base64( $printer_id, $title, $bytes, $options = array() ) {
+		$this->jobs[] = array( 'kind' => 'base64', 'title' => $title, 'bytes' => $bytes, 'options' => $options );
+		return null === $this->respond ? array( 'print_job_id' => 'cp-' . count( $this->jobs ) ) : $this->respond;
+	}
+	public function send_pdf_url( $printer_id, $title, $url, $options = array() ) {
+		$this->jobs[] = array( 'kind' => 'url', 'title' => $title, 'url' => $url, 'options' => $options );
+		return null === $this->respond ? array( 'print_job_id' => 'cp-url-' . count( $this->jobs ) ) : $this->respond;
+	}
+}
+
+class La_PrintNode {
+	public $jobs    = array();
+	public $respond = null;
+	public function send_print_job( $printer_id, $title, $content_type, $content, $source = '' ) {
+		$this->jobs[] = array( 'title' => $title, 'type' => $content_type, 'content' => $content );
+		return null === $this->respond ? array( 'id' => 100 + count( $this->jobs ) ) : $this->respond;
+	}
 }
 
 class La_Labels {
@@ -122,8 +155,31 @@ class Shipping_Desk_Plugin {
 	public $client;
 	public $labels;
 	public $quotes;
-	public $api_calls = array();
-	public function __construct() { $this->client = new La_Client(); $this->labels = new La_Labels(); $this->quotes = new La_Quotes(); }
+	public $cloudprint_client;
+	public $printnode_client;
+	public $service        = 'cloudprint';
+	public $service_ready  = true;
+	public $merge_enabled  = true;
+	public $merge_max      = 10;
+	public $print_mode     = '';
+	public $api_calls      = array();
+	public function __construct() {
+		$this->client           = new La_Client();
+		$this->labels           = new La_Labels();
+		$this->quotes           = new La_Quotes();
+		$this->cloudprint_client = new La_CloudPrint();
+		$this->printnode_client  = new La_PrintNode();
+	}
+	public function print_service_for_forced_print() { return $this->service; }
+	public function print_service() { return $this->print_mode; }
+	public function print_service_is_ready( $service ) { return $this->service_ready; }
+	public function print_service_message( $service ) { return 'not configured'; }
+	public function print_service_none_message() { return 'none configured'; }
+	public function bulk_print_merge_enabled() { return $this->merge_enabled; }
+	public function bulk_print_merge_max() { return $this->merge_max; }
+	public function cloudprint() { return $this->cloudprint_client; }
+	public function printnode() { return $this->printnode_client; }
+	public function cloudprint_printer_id() { return '11111111-1111-1111-1111-111111111111'; }
 	public function normalize_provider( $p, $fallback = 'veeqo' ) { return in_array( $p, array( 'veeqo', 'shippo', 'easypost' ), true ) ? $p : $fallback; }
 	public function provider_mode( $p ) { return $this->mode; }
 	public function shippo_api_key( $mode ) { return isset( $this->keys['shippo'][ $mode ] ) ? $this->keys['shippo'][ $mode ] : ''; }
@@ -165,7 +221,9 @@ function la_reset( array $request = array() ) {
 	$GLOBALS['la_nonces'] = array();
 	$GLOBALS['la_orders'] = array();
 	$GLOBALS['la_filters'] = array();
+	$GLOBALS['la_options'] = array();
 	$_REQUEST             = $request;
+	$_POST                = array();
 	$plugin               = new Shipping_Desk_Plugin();
 	return array( $plugin, new Shipping_Desk_Label_Actions( $plugin ) );
 }
@@ -378,27 +436,235 @@ $GLOBALS['la_nonces']['shipping_desk_order_81'] = 'n';
 $e = la_run( function () use ( $actions ) { $actions->shipping_desk_reset_shipping(); } );
 la_check( $e && 404 === $e->status, 'and one for an order that does not exist is a 404' );
 
+/* -- Bulk printing: merged into one job, with a safe fallback ----------------------- */
+
+/** A one-page PDF with a 4x6 page box, enough for the merger to copy. */
+function la_pdf( $marker, $extra = '' ) {
+	$objects = array(
+		1 => '<< /Type /Catalog /Pages 2 0 R >>',
+		2 => '<< /Type /Pages /Count 1 /Kids [ 3 0 R ] >>',
+		3 => '<< /Type /Page /Parent 2 0 R /Contents 4 0 R /MediaBox [0 0 288 432] >>',
+		4 => '<< /Length ' . strlen( $marker ) . " >>\nstream\n" . $marker . "\nendstream",
+	);
+	if ( '' !== $extra ) {
+		$objects[5] = $extra;
+	}
+	ksort( $objects );
+	$out     = "%PDF-1.4\n";
+	$offsets = array();
+	foreach ( $objects as $n => $body ) {
+		$offsets[ $n ] = strlen( $out );
+		$out          .= $n . " 0 obj\n" . $body . "\nendobj\n";
+	}
+	$xref = strlen( $out );
+	$out .= "xref\n0 " . ( count( $objects ) + 1 ) . "\n0000000000 65535 f \n";
+	foreach ( $offsets as $n => $off ) {
+		$out .= sprintf( "%010d 00000 n \n", $off );
+	}
+	$out .= "trailer\n<< /Size " . ( count( $objects ) + 1 ) . " /Root 1 0 R >>\nstartxref\n" . $xref . "\n%%EOF\n";
+	return $out;
+}
+
+function la_bulk_order( $id ) {
+	global $m;
+	$GLOBALS['la_orders'][ $id ] = new La_Order(
+		$id,
+		array(
+			$m['remote_id']     => 'rem-' . $id,
+			$m['label_id']      => 'lbl-' . $id,
+			$m['provider']      => 'shippo',
+			$m['provider_mode'] => 'test',
+		)
+	);
+}
+
+function la_bulk_post( array $rows ) {
+	$_POST = array(
+		'rows_json' => json_encode( $rows ),
+		'_wpnonce'  => 'bulk-n',
+	);
+}
+
+echo "\n[bulk print merges labels into one job]\n";
+
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+la_bulk_order( 11 );
+la_bulk_order( 12 );
+$plugin->client->pdf = la_pdf( 'STREAM-ONE' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 11, 'remote_id' => 'rem-11' ),
+		array( 'order_id' => 12, 'remote_id' => 'rem-12' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok, 'a bulk print of two labels answers success' );
+la_check( $e && 2 === $e->data['printed'] && 0 === $e->data['failed'], 'the summary counts both labels as printed' );
+la_check( 1 === count( $plugin->cloudprint_client->jobs ), 'two labels go to CloudPrint as ONE job' );
+$job = $plugin->cloudprint_client->jobs[0];
+la_check( 'base64' === $job['kind'] && 2 === preg_match_all( '#/Type\s*/Page(?![s])#', $job['bytes'] ), 'the job is one PDF with two pages' );
+la_check( false !== strpos( $job['title'], 'Shipping Labels (2)' ), 'the job title says how many labels it carries' );
+la_check( false !== strpos( $job['options']['idempotency_key'], 'shipping-desk-cloudprint-' ), 'the merged job carries a CloudPrint idempotency key' );
+
+echo "\n[a chunk that cannot be merged prints as one job per label]\n";
+
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+la_bulk_order( 21 );
+la_bulk_order( 22 );
+// One document the merger refuses (an /Encrypt marker), so the chunk falls back.
+$plugin->client->pdf = la_pdf( 'X', '<< /Type /Foo /Encrypt 9 0 R >>' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 21, 'remote_id' => 'rem-21' ),
+		array( 'order_id' => 22, 'remote_id' => 'rem-22' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 2 === $e->data['printed'] && 0 === $e->data['failed'], 'the labels still print, and nothing is reported as failed' );
+la_check( 2 === count( $plugin->cloudprint_client->jobs ), 'the fallback submits one job per label, exactly as before merging existed' );
+la_check( 'Shipping Label' === $plugin->cloudprint_client->jobs[0]['title'] && 'Shipping Label' === $plugin->cloudprint_client->jobs[1]['title'], 'and each fallback job is a single-label job' );
+
+echo "\n[a failed merged job is never retried per label]\n";
+
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+la_bulk_order( 31 );
+la_bulk_order( 32 );
+$plugin->client->pdf = la_pdf( 'OKSTREAM' );
+$plugin->cloudprint_client->respond = new WP_Error( 'cloudprint_error', 'CloudPrint returned HTTP 500.' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 31, 'remote_id' => 'rem-31' ),
+		array( 'order_id' => 32, 'remote_id' => 'rem-32' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 0 === $e->data['printed'] && 2 === $e->data['failed'], 'a failed merged job is reported against every label it carried' );
+la_check( 1 === count( $plugin->cloudprint_client->jobs ), 'and the labels are NOT retried one by one, which could print twice' );
+
+echo "\n[merging can be switched off]\n";
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+$plugin->merge_enabled = false;
+la_bulk_order( 41 );
+la_bulk_order( 42 );
+$plugin->client->pdf = la_pdf( 'OFF-STREAM' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 41, 'remote_id' => 'rem-41' ),
+		array( 'order_id' => 42, 'remote_id' => 'rem-42' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 2 === $e->data['printed'], 'with merging off both labels print' );
+la_check( 2 === count( $plugin->cloudprint_client->jobs ), 'as two single-label jobs' );
+
+echo "\n[labels are merged in chunks]\n";
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+$plugin->merge_max = 2;
+la_bulk_order( 51 );
+la_bulk_order( 52 );
+la_bulk_order( 53 );
+$plugin->client->pdf = la_pdf( 'CHUNK' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 51, 'remote_id' => 'rem-51' ),
+		array( 'order_id' => 52, 'remote_id' => 'rem-52' ),
+		array( 'order_id' => 53, 'remote_id' => 'rem-53' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 3 === $e->data['printed'], 'three labels print' );
+$jobs = $plugin->cloudprint_client->jobs;
+la_check( 2 === count( $jobs ), 'with a chunk of two they go as two jobs, not three' );
+la_check(
+	isset( $jobs[0], $jobs[1] ) && 2 === preg_match_all( '#/Type\s*/Page(?![s])#', $jobs[0]['bytes'] ) && 1 === preg_match_all( '#/Type\s*/Page(?![s])#', $jobs[1]['bytes'] ),
+	'the first job carries two pages and the second one'
+);
+
+echo "\n[a label that cannot be downloaded still prints by URL]\n";
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+la_bulk_order( 61 );
+$plugin->client->pdf = null;
+$plugin->client->url = 'https://labels.example/label-61.pdf';
+la_bulk_post( array( array( 'order_id' => 61, 'remote_id' => 'rem-61' ) ) );
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 1 === $e->data['printed'], 'the label prints' );
+$job = $plugin->cloudprint_client->jobs[0];
+la_check(
+	1 === count( $plugin->cloudprint_client->jobs ) && 'url' === $job['kind'] && 'https://labels.example/label-61.pdf' === $job['url'],
+	'as a URL job, exactly as before'
+);
+$notes = implode( ' ', $GLOBALS['la_orders'][61]->notes );
+la_check( false !== strpos( $notes, 'CloudPrint was given the link' ), 'with the URL-route note recorded on the order' );
+
+echo "\n[one bad row does not stop the batch]\n";
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+la_bulk_order( 71 );
+$plugin->client->pdf = la_pdf( 'GOOD' );
+la_bulk_post(
+	array(
+		array( 'order_id' => 71, 'remote_id' => 'rem-71' ),
+		array( 'order_id' => 999, 'remote_id' => 'rem-999' ),
+	)
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && $e->ok && 1 === $e->data['printed'] && 1 === $e->data['failed'], 'the good label prints and the missing order is reported failed' );
+la_check( false !== strpos( implode( ' ', $e->data['errors'] ), 'Order #999' ), 'the error names the order' );
+
+echo "\n[guards stay in front of the batch]\n";
+list( $plugin, $actions ) = la_reset();
+$_POST = array(
+	'rows_json' => json_encode( array( array( 'order_id' => 11 ) ) ),
+	'_wpnonce'  => 'bad',
+);
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && ! $e->ok && 400 === $e->status, 'a bad nonce is refused' );
+
+list( $plugin, $actions ) = la_reset();
+$GLOBALS['la_nonces']['shipping_desk_bulk_buy'] = 'bulk-n';
+$plugin->service = '';
+la_bulk_post( array( array( 'order_id' => 11 ) ) );
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_labels(); } );
+la_check( $e && ! $e->ok && 400 === $e->status && 'none configured' === $e->data['message'], 'a store with no server printer is told before any label is fetched' );
+
+echo "\n[the single-label server print still shares the same submit path]\n";
+list( $plugin, $actions ) = la_reset( array( 'order_id' => '81', '_wpnonce' => 'n' ) );
+$GLOBALS['la_nonces']['shipping_desk_order_81'] = 'n';
+la_bulk_order( 81 );
+$plugin->client->pdf = la_pdf( 'SINGLE' );
+$plugin->print_mode = 'cloudprint';
+$_POST = array( 'server_print' => 1, 'title' => 'Order #81' );
+$e = la_run( function () use ( $actions ) { $actions->shipping_desk_print_label(); } );
+la_check( $e && $e->ok && 'cloudprint' === $e->data['service'], 'a single-label server print answers with the service' );
+la_check( 1 === count( $plugin->cloudprint_client->jobs ) && 'Order #81' === $plugin->cloudprint_client->jobs[0]['title'], 'and submits the label with the title it was given' );
+
 /* -- Wiring ------------------------------------------------------------------------- */
 
-echo "\n[the five actions are hooked once, here]\n";
+echo "\n[the actions are hooked once, here]\n";
 $GLOBALS['la_actions'] = array();
 list( $plugin, $actions ) = la_reset();
 $actions->init();
 $hooked = $GLOBALS['la_actions'];
 sort( $hooked );
 $expected = array(
-	'wp_ajax_shipping_desk_print_label', 'wp_ajax_shipping_desk_print_pdf', 'wp_ajax_shipping_desk_printnode_print_label',
-	'wp_ajax_shipping_desk_refund_label', 'wp_ajax_shipping_desk_reset_shipping',
+	'wp_ajax_shipping_desk_print_label', 'wp_ajax_shipping_desk_print_labels', 'wp_ajax_shipping_desk_print_pdf',
+	'wp_ajax_shipping_desk_printnode_print_label', 'wp_ajax_shipping_desk_refund_label', 'wp_ajax_shipping_desk_reset_shipping',
 );
 sort( $expected );
-la_check( $expected === $hooked, 'init() hooks exactly print, print PDF, PrintNode print, refund and reset' );
+la_check( $expected === $hooked, 'init() hooks exactly print, batch print, print PDF, PrintNode print, refund and reset' );
 
 // The plugin for the hook list; the orders screen for the Completed row, which is where the
 // refunded-label wording and the Reship button live.
 $plugin_only = str_replace( "\r\n", "\n", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-plugin.php' ) );
 $plugin_src  = $plugin_only . "\n" . str_replace( "\r\n", "\n", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-orders-screen.php' ) );
 $actions_src = str_replace( "\r\n", "\n", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-label-actions.php' ) );
-foreach ( array( 'shipping_desk_print_label', 'shipping_desk_print_pdf', 'shipping_desk_refund_label', 'shipping_desk_reset_shipping', 'shipping_desk_printnode_print_label' ) as $action ) {
+foreach ( array( 'shipping_desk_print_label', 'shipping_desk_print_labels', 'shipping_desk_print_pdf', 'shipping_desk_refund_label', 'shipping_desk_reset_shipping', 'shipping_desk_printnode_print_label' ) as $action ) {
 	la_check( 0 === substr_count( $plugin_only, "function {$action}(" ) && 1 === substr_count( $actions_src, "function {$action}(" ), "{$action} is defined once, in the actions class" );
 	la_check( 0 === substr_count( $plugin_only, "'{$action}'" ), "and the plugin's own hook list no longer names it, so it is not hooked twice" );
 }
@@ -412,7 +678,7 @@ $cap_at = strpos( $print_pdf, "if ( ! current_user_can( 'manage_woocommerce' ) )
 $ctx_at = strpos( $print_pdf, 'get_shipment_action_context()' );
 la_check( false !== $cap_at && false !== $ctx_at && $cap_at < $ctx_at, 'the PDF endpoint checks the capability before it reads the request' );
 la_check( false !== strpos( $print_pdf, "'response' => 403" ), 'and refuses with a 403' );
-foreach ( array( 'shipping_desk_print_label', 'shipping_desk_refund_label', 'shipping_desk_printnode_print_label' ) as $action ) {
+foreach ( array( 'shipping_desk_print_label', 'shipping_desk_print_labels', 'shipping_desk_refund_label', 'shipping_desk_printnode_print_label' ) as $action ) {
 	$body = substr( $actions_src, strpos( $actions_src, "function {$action}(" ) );
 	$body = substr( $body, 0, strpos( $body, "\n    }\n" ) );
 	$inside = ltrim( substr( $body, (int) strpos( $body, '{' ) + 1 ) );
@@ -444,6 +710,22 @@ echo "\n[one server-print path, and it names the service]\n";
 la_check( 1 === substr_count( $actions_src, 'function print_label_server_side(' ), 'there is one server-print path' );
 la_check( 2 === substr_count( $actions_src, '$this->print_label_server_side(' ), 'and both print actions send through it' );
 la_check( 2 === substr_count( $actions_src, '->send_print_job(' ), 'with the two PrintNode transports inside it, not in the handlers' );
+
+// The service branch lives in submit_print_document(): the single-label path, a merged job and
+// the per-label fallback all go through it, so media pinning and idempotency cannot drift.
+la_check( 1 === substr_count( $actions_src, 'function submit_print_document(' ), 'the service branch exists once, in submit_print_document()' );
+la_check( false !== strpos( $actions_src, 'function label_bytes(' ), 'bytes are acquired by one shared helper' );
+la_check( false !== strpos( $actions_src, 'function record_print_notes(' ), 'and the per-order print notes are written by one shared helper' );
+
+// Bulk Print: merged into one multi-page job when possible, with the per-label path as fallback.
+echo "\n[bulk print merges into one job, and falls back without failing]\n";
+la_check( false !== strpos( $actions_src, 'function shipping_desk_print_labels(' ), 'there is one batch print endpoint' );
+la_check( false !== strpos( $actions_src, 'Shipping_Desk_PDF_Merger::merge( $documents )' ), 'a chunk of byte-backed labels is merged into one PDF' );
+la_check( false !== strpos( $actions_src, 'bulk_print_merge_enabled()' ) && false !== strpos( $actions_src, 'bulk_print_merge_max()' ), 'merging and its chunk size come from the plugin settings' );
+la_check( false !== strpos( $actions_src, 'Merging was refused before anything was sent' ), 'a refused merge falls back to one job per label' );
+la_check( false !== strpos( $actions_src, 'The job was submitted and the service failed: never retry per label' ), 'a submitted merged job is never retried per label' );
+la_check( false !== strpos( $actions_src, "'Shipping Labels (' . count( \$chunk ) . ')'" ), 'the merged job title says how many labels it carries' );
+la_check( false !== strpos( $plugin_only, 'public function bulk_print_merge_enabled()' ) && false !== strpos( $plugin_only, 'public function bulk_print_merge_max()' ), 'the plugin owns the merge switch and chunk size' );
 la_check(
 	false !== strpos( $actions_src, "\$_POST['server_print']" ) && false !== strpos( $actions_src, "\$_POST['print_node']" ),
 	'server_print is the flag, and print_node is still accepted for a cached script'
@@ -459,8 +741,13 @@ la_check( false !== strpos( $plugin_only, 'public function print_service_is_read
 
 $settings_src = str_replace( "\r\n", "\n", (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-settings.php' ) );
 la_check( false !== strpos( $settings_src, "[ 'browser', 'printnode', 'cloudprint' ]" ), 'the print mode can name CloudPrint' );
+la_check( false !== strpos( $settings_src, "'shipping_desk_bulk_print_merge'" ), 'the merge switch is registered in settings' );
 
-la_check( 1 === substr_count( $js_src, 'server_print: 1' ) && 0 === substr_count( $js_src, 'print_node: 1' ), 'the bulk run posts server_print, not the old PrintNode flag' );
+la_check(
+	false !== strpos( $js_src, "action: 'shipping_desk_print_labels'" ) && 0 === substr_count( $js_src, 'print_node: 1' ),
+	'the bulk run posts the batch endpoint, not the old per-row PrintNode flag'
+);
+la_check( false !== strpos( $js_src, 'rows_json: JSON.stringify(payload)' ), 'it sends the selected rows as one JSON payload' );
 la_check( 2 === substr_count( $js_src, "action: 'shipping_desk_print_status'" ), 'and asks the generic status endpoint before a run' );
 la_check( 0 === substr_count( $js_src, "action: 'shipping_desk_printnode_status'" ), 'rather than the PrintNode-only one' );
 la_check( false !== strpos( $js_src, 'function serverPrintLabel(' ), 'the status line says which service the run is using' );

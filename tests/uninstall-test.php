@@ -152,6 +152,7 @@ $print_options = array(
 	'shipping_desk_print_mode',
 	'shipping_desk_print_reference',
 	'shipping_desk_print_reference_text',
+	'shipping_desk_bulk_print_merge',
 );
 
 foreach ( $print_options as $option ) {
