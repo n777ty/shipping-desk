@@ -5,7 +5,7 @@ Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
 WC requires at least: 7.0
-Stable tag: 1.12.0
+Stable tag: 1.12.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -82,6 +82,10 @@ Yes. The plugin declares HPOS compatibility and reads and writes order data thro
 3. Printable label options, including PrintNode and CloudPrint.
 
 == Changelog ==
+
+= 1.12.1 =
+* Fixed: an order list that has become shorter than the page you were on - the last order on page 4 was just completed, so the list is three pages now - no longer lands on page 1 with the paging controls missing. The list opens on the last page that still exists, with its paging bar, its page count and the right number of orders in the tab.
+* Fixed: the page number in the address bar follows the page on screen, so refreshing, bookmarking or the reload after printing no longer asks for a page that is gone.
 
 = 1.12.0 =
 * New: Bulk Print and the print leg of Bulk Buy + Print merge the selected labels into one multi-page PDF and send a single print job, so the printer's start-up wait is paid once instead of once per label. Works on Processing and Completed, through CloudPrint and PrintNode, and with labels mixed from EasyPost, Shippo and Veeqo in one job.

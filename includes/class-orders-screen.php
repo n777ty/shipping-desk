@@ -48,9 +48,24 @@ class Shipping_Desk_Orders_Screen {
         $total_pages  = max( 1, (int) $results->max_num_pages );
 
         if ( $page > $total_pages ) {
-            $page                 = $total_pages;
-            $query_args['paged']  = $page;
-            $results              = wc_get_orders( $query_args );
+            /*
+             * A page past the end comes back with no rows, and WooCommerce then reports total 0
+             * and max_num_pages 0 - WP_Query::set_found_posts() bails on an empty page and HPOS's
+             * OrdersTableQuery::run_query() does the same - so the numbers above describe the
+             * empty page, not the list. Clamping on them lands on page 1 and leaves total_pages
+             * at 1, which hides the paging controls altogether. Page 1 has rows whenever the list
+             * is not empty, so the real totals are read from there, and the last page that exists
+             * is the one shown.
+             */
+            $query_args['paged'] = 1;
+            $results             = wc_get_orders( $query_args );
+            $total_orders        = (int) $results->total;
+            $total_pages         = max( 1, (int) $results->max_num_pages );
+            $page                = $total_pages;
+            if ( $page > 1 ) {
+                $query_args['paged'] = $page;
+                $results             = wc_get_orders( $query_args );
+            }
         }
         // Tab counts. The active view's total is already known, so only the
         // other status needs a query — limit 1 row, since only the total matters.
@@ -99,7 +114,7 @@ class Shipping_Desk_Orders_Screen {
         // so a discontinued product cannot keep suggesting anything.
         $this->plugin->box_history()->maybe_prune();
         ?>
-        <div class="wrap shipping-desk-wrap">
+        <div class="wrap shipping-desk-wrap" data-page="<?php echo esc_attr( $page ); ?>">
             <div class="shipping-desk-header">
                 <h1><?php esc_html_e( 'Shipping Desk', 'shipping-desk' ); ?></h1>
                 <?php

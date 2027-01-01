@@ -1231,6 +1231,43 @@
         }
     }
 
+    /**
+     * The address bar catches up with the page on screen.
+     *
+     * A page past the end of the list is re-clamped on the server: the last order on page 4
+     * was completed, the list is three pages now, so the screen shows page 3 - and the URL
+     * still asks for `paged=4`. Nothing is broken by that, but a refresh, a bookmark or the
+     * reload after an action keeps asking for a page that no longer exists, and every one of
+     * them has to be clamped again. Rewrite the query string to the page actually shown
+     * (dropping `paged` when that is page 1). No navigation, no reload: the screen is right.
+     */
+    $(function () {
+        var $wrap = $('.shipping-desk-wrap[data-page]').first();
+        if (!$wrap.length || !window.history || !window.history.replaceState) {
+            return;
+        }
+        var shown = parseInt($wrap.attr('data-page'), 10);
+        if (!(shown > 0)) {
+            return;
+        }
+        var url;
+        try {
+            url = new URL(window.location.href);
+        } catch (e) {
+            return;
+        }
+        var asked = parseInt(url.searchParams.get('paged'), 10);
+        if (!(asked > 0) || asked === shown) {
+            return;
+        }
+        if (shown > 1) {
+            url.searchParams.set('paged', String(shown));
+        } else {
+            url.searchParams.delete('paged');
+        }
+        window.history.replaceState(null, '', url.toString());
+    });
+
     $(function () {
         $('.shipping-desk-table tbody tr[data-quotes]').each(function () {
             hydrateRow($(this));

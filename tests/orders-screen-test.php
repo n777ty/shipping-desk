@@ -125,6 +125,33 @@ os_check( false !== strpos( $screen, 'shipping-desk-ep-reminder-dismiss' ), 'and
 os_check( 1 === substr_count( $screen, 'class="notice notice-info inline shipping-desk-ep-reminder"' ), 'rendered once for the page, not once per row' );
 os_check( false !== strpos( $screen, "wp_create_nonce( 'shipping_desk_ep_reminder' )" ), 'and carries the nonce the dismiss needs' );
 
+echo "\n[a page past the end still has its paging controls]\n";
+// WooCommerce reports total 0 and max_num_pages 0 for a page that has no rows - WP_Query bails
+// in set_found_posts() on an empty page and HPOS's OrdersTableQuery::run_query() does the same -
+// so clamping on those numbers drops to page 1 with total_pages still 1, and render_pagination()
+// returns early. That is the "completed the last order on page 4, refreshed, landed on page 1
+// with no paging controls at all" report. The clamp has to ask page 1, read the real totals
+// from it, and then show the last page that exists.
+$page_start = strpos( $screen, 'function render_orders_page(' );
+$page_end   = strpos( $screen, 'protected function render_bulk_actions(' );
+$page_src   = ( false !== $page_start && false !== $page_end && $page_end > $page_start ) ? substr( $screen, $page_start, $page_end - $page_start ) : '';
+os_check( '' !== $page_src, 'the orders page method was found' );
+$clamp      = array();
+preg_match( '/if \( \$page > \$total_pages \) \{(.*?)\n        \}/s', $page_src, $clamp );
+$clamp_body = isset( $clamp[1] ) ? $clamp[1] : '';
+os_check( '' !== $clamp_body, 'the out-of-range clamp was found' );
+os_check( false !== strpos( $clamp_body, "\$query_args['paged'] = 1;" ), 'it asks page 1 again, because an empty page reports no totals' );
+os_check( 1 === preg_match( '/\$total_orders\s+=\s+\(int\) \$results->total;/', $clamp_body ) && 1 === preg_match( '/\$total_pages\s+=\s+max\( 1, \(int\) \$results->max_num_pages \);/', $clamp_body ), 'and reads the real total and page count from the page it asked for' );
+os_check( 1 === preg_match( '/\$page\s+=\s+\$total_pages;/', $clamp_body ) && false !== strpos( $clamp_body, 'if ( $page > 1 ) {' ), 'then shows the last page that exists, not page 1' );
+os_check( 2 === substr_count( $clamp_body, 'wc_get_orders(' ), 'so a stale page costs at most two extra queries, and only on the way back to a real page' );
+// The clamp fixes what is shown; the address bar still asked for the page that is gone, so a
+// refresh, a bookmark or the reload after an action kept asking for it. The wrap carries the
+// page really rendered and the script rewrites the query string to match, with no reload.
+$script = (string) file_get_contents( dirname( __DIR__ ) . '/admin/js/admin.js' );
+os_check( false !== strpos( $screen, 'class="wrap shipping-desk-wrap" data-page="<?php echo esc_attr( $page ); ?>"' ), 'the wrap carries the page that was really rendered' );
+os_check( false !== strpos( $script, "'.shipping-desk-wrap[data-page]'" ) && false !== strpos( $script, 'window.history.replaceState' ), 'and the script rewrites a stale paged in the address bar, without a reload' );
+os_check( false !== strpos( $script, "url.searchParams.delete('paged')" ), 'dropping paged altogether when the page on screen is the first' );
+
 echo "\n[it ships]\n";
 $manifest_path = dirname( __DIR__ ) . '/tools/build-public.php';
 if ( is_file( $manifest_path ) ) {
